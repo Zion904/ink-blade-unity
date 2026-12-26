@@ -15,6 +15,14 @@ namespace InkBlade.Combat
         private AudioClip _bambooSliceClip;
         private AudioClip _dummyHitLightClip;
         private AudioClip _dummyHitHeavyClip;
+        private AudioClip _deflectClangClip;
+        private AudioClip _blockThudClip;
+        private AudioClip _perilousWarnClip;
+        private AudioClip _talismanStickClip;
+        private AudioClip _talismanDetonateClip;
+        private AudioClip _mikiriStompClip;
+        private AudioClip _issenSheathClip;
+        private AudioClip _issenBurstClip;
 
         private void Awake()
         {
@@ -29,6 +37,14 @@ namespace InkBlade.Combat
             _bambooSliceClip = CreateBambooSliceClip("SFX_BambooSlice", 0.16f, 303);
             _dummyHitLightClip = CreateHitThudClip("SFX_DummyHit_Light", 0.13f, 145f, 0.55f, 404);
             _dummyHitHeavyClip = CreateHitThudClip("SFX_DummyHit_Heavy", 0.22f, 105f, 0.85f, 405);
+            _deflectClangClip = CreateDeflectClangClip("SFX_DeflectClang", 0.34f, 505);
+            _blockThudClip = CreateHitThudClip("SFX_BlockThud", 0.14f, 190f, 0.55f, 606);
+            _perilousWarnClip = CreatePerilousWarningClip("SFX_PerilousWarn", 0.42f);
+            _talismanStickClip = CreateBambooSliceClip("SFX_TalismanStick", 0.11f, 707);
+            _talismanDetonateClip = CreateDetonateClip("SFX_TalismanDetonate", 0.38f, 808);
+            _mikiriStompClip = CreateHitThudClip("SFX_MikiriStomp", 0.20f, 120f, 0.90f, 909);
+            _issenSheathClip = CreateSheathClickClip("SFX_IssenSheath", 0.30f);
+            _issenBurstClip = CreateDetonateClip("SFX_IssenBurst", 0.50f, 1010);
         }
 
         public void PlayLightSwing() => Play(_lightSwingClip, 0.65f);
@@ -36,6 +52,14 @@ namespace InkBlade.Combat
         public void PlayIaiChua(bool fullCharged) => Play(fullCharged ? _iaiChuaFullClip : _iaiChuaLightClip, fullCharged ? 0.9f : 0.7f);
         public void PlayBambooSlice() => Play(_bambooSliceClip, 0.8f);
         public void PlayDummyHit(bool heavy) => Play(heavy ? _dummyHitHeavyClip : _dummyHitLightClip, heavy ? 0.85f : 0.65f);
+        public void PlayDeflectClang() => Play(_deflectClangClip, 0.9f);
+        public void PlayBlockThud() => Play(_blockThudClip, 0.75f);
+        public void PlayPerilousWarning() => Play(_perilousWarnClip, 0.8f);
+        public void PlayTalismanStick() => Play(_talismanStickClip, 0.8f);
+        public void PlayTalismanDetonate() => Play(_talismanDetonateClip, 0.95f);
+        public void PlayMikiriStomp() => Play(_mikiriStompClip, 0.9f);
+        public void PlayIssenSheathClick() => Play(_issenSheathClip, 0.95f);
+        public void PlayIssenBurst() => Play(_issenBurstClip, 1.0f);
 
         private void Play(AudioClip clip, float volume)
         {
@@ -152,6 +176,86 @@ namespace InkBlade.Combat
                 var punch = Mathf.Sin(phase) * 0.8f;
                 var impact = (float)(rng.NextDouble() * 2.0 - 1.0) * Mathf.Exp(-time * 60f) * 0.35f;
                 data[i] = Mathf.Clamp((punch + impact) * env * gain, -1f, 1f);
+            }
+
+            return BuildClip(name, data);
+        }
+
+        private static AudioClip CreateDeflectClangClip(string name, float duration, int seed)
+        {
+            var count = Mathf.CeilToInt(SampleRate * duration);
+            var data = new float[count];
+            var rng = new System.Random(seed);
+            const float twoPi = 2f * Mathf.PI;
+
+            for (var i = 0; i < count; i++)
+            {
+                var time = (float)i / SampleRate;
+                var attack = Mathf.Clamp01(time / 0.0015f);
+                var s1 = Mathf.Sin(twoPi * 2180f * time) * Mathf.Exp(-time * 9f);
+                var s2 = Mathf.Sin(twoPi * 3420f * time) * Mathf.Exp(-time * 14f) * 0.55f;
+                var s3 = Mathf.Sin(twoPi * 4890f * time) * Mathf.Exp(-time * 22f) * 0.35f;
+                var spark = (float)(rng.NextDouble() * 2.0 - 1.0) * Mathf.Exp(-time * 65f) * 0.55f;
+                data[i] = Mathf.Clamp((s1 + s2 + s3 + spark) * attack * 0.55f, -1f, 1f);
+            }
+
+            return BuildClip(name, data);
+        }
+
+        private static AudioClip CreatePerilousWarningClip(string name, float duration)
+        {
+            var count = Mathf.CeilToInt(SampleRate * duration);
+            var data = new float[count];
+            const float twoPi = 2f * Mathf.PI;
+
+            for (var i = 0; i < count; i++)
+            {
+                var time = (float)i / SampleRate;
+                var env = time < 0.16f ? Mathf.Exp(-time * 10f) : Mathf.Exp(-(time - 0.16f) * 8f);
+                var f = time < 0.16f ? 880f : 660f;
+                var tone = Mathf.Sin(twoPi * f * time) * 0.5f + Mathf.Sin(twoPi * f * 1.5f * time) * 0.3f;
+                data[i] = Mathf.Clamp(tone * env * 0.65f, -1f, 1f);
+            }
+
+            return BuildClip(name, data);
+        }
+
+        private static AudioClip CreateDetonateClip(string name, float duration, int seed)
+        {
+            var count = Mathf.CeilToInt(SampleRate * duration);
+            var data = new float[count];
+            var rng = new System.Random(seed);
+            var lp = 0f;
+            var phase = 0f;
+
+            for (var i = 0; i < count; i++)
+            {
+                var t = (float)i / count;
+                var time = (float)i / SampleRate;
+                var env = Mathf.Exp(-time * 7.5f);
+                var noise = (float)(rng.NextDouble() * 2.0 - 1.0);
+                lp = Mathf.Lerp(lp, noise, 0.18f);
+                phase += (2f * Mathf.PI * Mathf.Lerp(180f, 48f, t)) / SampleRate;
+                var boom = Mathf.Sin(phase) * 0.72f + lp * 0.65f;
+                data[i] = Mathf.Clamp(boom * env * 0.85f, -1f, 1f);
+            }
+
+            return BuildClip(name, data);
+        }
+
+        private static AudioClip CreateSheathClickClip(string name, float duration)
+        {
+            var count = Mathf.CeilToInt(SampleRate * duration);
+            var data = new float[count];
+            const float twoPi = 2f * Mathf.PI;
+
+            for (var i = 0; i < count; i++)
+            {
+                var time = (float)i / SampleRate;
+                var attack = Mathf.Clamp01(time / 0.001f);
+                var clink = Mathf.Sin(twoPi * 2640f * time) * Mathf.Exp(-time * 16f) * 0.55f +
+                            Mathf.Sin(twoPi * 5120f * time) * Mathf.Exp(-time * 28f) * 0.45f;
+                data[i] = Mathf.Clamp(clink * attack * 0.85f, -1f, 1f);
             }
 
             return BuildClip(name, data);

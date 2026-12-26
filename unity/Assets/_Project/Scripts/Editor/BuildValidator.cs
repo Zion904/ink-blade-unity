@@ -6,7 +6,9 @@ using InkBlade.Arena;
 using InkBlade.Camera;
 using InkBlade.Character;
 using InkBlade.Combat;
+using InkBlade.Enemy;
 using InkBlade.Input;
+using InkBlade.UI;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -402,6 +404,77 @@ namespace InkBlade.Editor
             if (failures.Count == before)
             {
                 Debug.Log($"[BuildValidator] PASS: Stage 2 combat contracts verified (5 MoveDataSO, combat components, SliceableBamboo={validBamboos} [all trigger], CombatDummy={dummies.Length}).");
+            }
+
+            CheckStage3Contracts(failures);
+        }
+
+        private static void CheckStage3Contracts(List<string> failures)
+        {
+            var before = failures.Count;
+            var stage3Moves = new[]
+            {
+                ("Assets/_Project/Data/Moves/Move_Golden_Counter.asset", MoveId.Golden_Counter),
+                ("Assets/_Project/Data/Moves/Move_Talisman_Dash.asset", MoveId.Talisman_Dash),
+                ("Assets/_Project/Data/Moves/Move_Mikiri_Counter.asset", MoveId.Mikiri_Counter),
+                ("Assets/_Project/Data/Moves/Move_HeadStomp_Counter.asset", MoveId.HeadStomp_Counter),
+                ("Assets/_Project/Data/Moves/Move_Deathblow_Issen.asset", MoveId.Deathblow_Issen)
+            };
+
+            foreach (var (path, id) in stage3Moves)
+            {
+                var move = AssetDatabase.LoadAssetAtPath<MoveDataSO>(path);
+                if (move == null)
+                {
+                    failures.Add($"Stage 3 contract failed: missing MoveDataSO at '{path}'.");
+                    continue;
+                }
+
+                if (move.moveId != id)
+                {
+                    failures.Add($"Stage 3 contract failed: '{path}' moveId is {move.moveId}, expected {id}.");
+                }
+
+                if (id == MoveId.Deathblow_Issen && (Mathf.Abs(move.dashDistance - 6.0f) > 0.01f || move.recoveryFrames != 36))
+                {
+                    failures.Add($"Stage 3 contract failed: Move_Deathblow_Issen expected dashDistance=6.0 and recoveryFrames=36, got {move.dashDistance}/{move.recoveryFrames}.");
+                }
+
+                if (id == MoveId.Talisman_Dash && Mathf.Abs(move.dashDistance - 2.8f) > 0.01f)
+                {
+                    failures.Add($"Stage 3 contract failed: Move_Talisman_Dash expected dashDistance=2.8, got {move.dashDistance}.");
+                }
+            }
+
+            var combat = UnityEngine.Object.FindObjectOfType<SamuraiCombatController>();
+            if (combat == null || !combat.HasAllStage3MoveAssets())
+            {
+                failures.Add("Stage 3 contract failed: SamuraiCombatController missing one or more of the 10 MoveDataSO references.");
+            }
+
+            var ronin = UnityEngine.Object.FindObjectOfType<RoninEnemy>();
+            if (ronin == null)
+            {
+                failures.Add("Stage 3 contract failed: RoninEnemy missing in scene.");
+            }
+            else
+            {
+                if (ronin.GetComponent<WhiteboxRoninAnimator>() == null)
+                    failures.Add("Stage 3 contract failed: RoninEnemy missing WhiteboxRoninAnimator.");
+                if (ronin.GetComponent<LockOnTarget>() == null)
+                    failures.Add("Stage 3 contract failed: RoninEnemy missing LockOnTarget.");
+                if (ronin.transform.Find("Chest_Talisman") == null)
+                    failures.Add("Stage 3 contract failed: RoninEnemy missing Chest_Talisman socket.");
+            }
+
+            if (UnityEngine.Object.FindObjectOfType<InkCombatHud>() == null)
+            {
+                failures.Add("Stage 3 contract failed: InkCombatHud missing in scene.");
+            }
+
+            if (failures.Count == before)
+            {
+                Debug.Log("[BuildValidator] PASS: Stage 3 full combat contracts verified (10 MoveDataSO, RoninEnemy+Animator+LockOn+Chest_Talisman, InkCombatHud).");
             }
         }
 

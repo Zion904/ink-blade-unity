@@ -13,6 +13,7 @@ namespace InkBlade.Combat
         [SerializeField] private Transform visualRoot;
         [SerializeField] private TrailRenderer bladeTrail;
         [SerializeField] private Transform crossFlashRoot;
+        [SerializeField] private Transform deflectSparkRoot;
 
         private Vector3 _restVisualPos;
         private Quaternion _restVisualRot;
@@ -21,7 +22,9 @@ namespace InkBlade.Combat
         private Vector3 _restSheathPos;
         private Quaternion _restSheathRot;
         private float _flashElapsed = -1f;
+        private float _deflectSparkElapsed = -1f;
         private Renderer[] _flashRenderers;
+        private Renderer[] _sparkRenderers;
         private MaterialPropertyBlock _flashBlock;
 
         private MoveId _move;
@@ -30,17 +33,20 @@ namespace InkBlade.Combat
         private int _phaseTotal = 1;
         private bool _isFullCharged;
         private bool _isHitstop;
+        private bool _isGuarding;
 
         public void Configure(
             CharacterSockets characterSockets,
             Transform visual,
             TrailRenderer trail,
-            Transform flashRoot)
+            Transform flashRoot,
+            Transform sparkRoot = null)
         {
             sockets = characterSockets;
             visualRoot = visual;
             bladeTrail = trail;
             crossFlashRoot = flashRoot;
+            deflectSparkRoot = sparkRoot;
         }
 
         private void Awake()
@@ -78,13 +84,26 @@ namespace InkBlade.Combat
                 crossFlashRoot.gameObject.SetActive(false);
             }
 
+            if (deflectSparkRoot != null)
+            {
+                _sparkRenderers = deflectSparkRoot.GetComponentsInChildren<Renderer>(true);
+                deflectSparkRoot.gameObject.SetActive(false);
+            }
+
             if (bladeTrail != null)
             {
                 bladeTrail.emitting = false;
             }
         }
 
-        public void SetCombatPose(MoveId move, MovePhase phase, int phaseFrame, int phaseTotal, bool isFullCharged, bool isHitstop)
+        public void SetCombatPose(
+            MoveId move,
+            MovePhase phase,
+            int phaseFrame,
+            int phaseTotal,
+            bool isFullCharged,
+            bool isHitstop,
+            bool isGuarding = false)
         {
             _move = move;
             _phase = phase;
@@ -92,6 +111,7 @@ namespace InkBlade.Combat
             _phaseTotal = phaseTotal > 0 ? phaseTotal : 1;
             _isFullCharged = isFullCharged;
             _isHitstop = isHitstop;
+            _isGuarding = isGuarding;
         }
 
         public void TriggerIaiFullFlash()
@@ -103,9 +123,19 @@ namespace InkBlade.Combat
             }
         }
 
+        public void TriggerDeflectSpark()
+        {
+            _deflectSparkElapsed = 0f;
+            if (deflectSparkRoot != null)
+            {
+                deflectSparkRoot.gameObject.SetActive(true);
+            }
+        }
+
         private void LateUpdate()
         {
-            UpdateCrossFlash(Time.unscaledDeltaTime);
+            UpdateBillboardFlash(ref _flashElapsed, crossFlashRoot, _flashRenderers, FlashDuration, 0.15f, 1.35f, Time.unscaledDeltaTime);
+            UpdateBillboardFlash(ref _deflectSparkElapsed, deflectSparkRoot, _sparkRenderers, 0.18f, 0.25f, 1.45f, Time.unscaledDeltaTime);
 
             if (_isHitstop)
             {
@@ -139,7 +169,6 @@ namespace InkBlade.Combat
                     sharpness = 24f;
                     break;
                 case MoveId.Iai_Charge:
-                    // Low crouched horse stance; sheath drops with waist and blade enters sheath reversed (180 deg).
                     targetSheathPos = _restSheathPos + new Vector3(0f, -0.24f, 0.04f);
                     targetVisPos = _restVisualPos + new Vector3(0f, -0.26f, 0.04f);
                     targetVisRot = _restVisualRot * Quaternion.Euler(14f, -18f, 0f);
@@ -149,6 +178,28 @@ namespace InkBlade.Combat
                     break;
                 case MoveId.Iai_DrawSlash:
                     EvaluateIaiDraw(t, ref targetVisPos, ref targetVisRot, ref targetWepPos, ref targetWepRot, ref targetSheathPos, sheathMouthOffset, sheathedWeaponRot, out trailActive, out sharpness);
+                    break;
+                case MoveId.Golden_Counter:
+                    EvaluateGoldenCounter(t, ref targetVisPos, ref targetVisRot, ref targetWepPos, ref targetWepRot, out trailActive, out sharpness);
+                    break;
+                case MoveId.Talisman_Dash:
+                    visOrTalisman(t, ref targetVisPos, ref targetVisRot, ref targetWepPos, ref targetWepRot, out sharpness);
+                    break;
+                case MoveId.Mikiri_Counter:
+                    visOrMikiri(t, ref targetVisPos, ref targetVisRot, ref targetWepPos, ref targetWepRot, out trailActive, out sharpness);
+                    break;
+                case MoveId.HeadStomp_Counter:
+                    visOrHeadStomp(t, ref targetVisPos, ref targetVisRot, ref targetWepPos, ref targetWepRot, out sharpness);
+                    break;
+                case MoveId.Deathblow_Issen:
+                    EvaluateDeathblowIssen(t, ref targetVisPos, ref targetVisRot, ref targetWepPos, ref targetWepRot, ref targetSheathPos, sheathMouthOffset, sheathedWeaponRot, out trailActive, out sharpness);
+                    break;
+                default:
+                    if (_isGuarding)
+                    {
+                        visPosGuard(ref targetVisPos, ref targetVisRot, ref targetWepPos, ref targetWepRot);
+                        sharpness = 28f;
+                    }
                     break;
             }
 
@@ -171,6 +222,140 @@ namespace InkBlade.Combat
             }
 
             UpdateTrail(trailActive);
+        }
+
+        private void visPosGuard(ref Vector3 visPos, ref Quaternion visRot, ref Vector3 wepPos, ref Quaternion wepRot)
+        {
+            visPos = _restVisualPos + new Vector3(0f, -0.06f, 0f);
+            visRot = _restVisualRot * Quaternion.Euler(4f, -12f, 0f);
+            wepPos = _restWeaponPos + new Vector3(-0.22f, 0.24f, 0.22f);
+            wepRot = Quaternion.Euler(-22f, -38f, 52f);
+        }
+
+        private void EvaluateGoldenCounter(float t, ref Vector3 visPos, ref Quaternion visRot, ref Vector3 wepPos, ref Quaternion wepRot, out bool trail, out float sharpness)
+        {
+            trail = _phase == MovePhase.Active;
+            sharpness = 34f;
+            if (_phase == MovePhase.Startup)
+            {
+                visRot = _restVisualRot * Quaternion.Euler(6f, -20f, 0f);
+                wepPos = _restWeaponPos + new Vector3(0.20f, 0.16f, -0.08f);
+                wepRot = Quaternion.Euler(-12f, -72f, 18f);
+            }
+            else if (_phase == MovePhase.Active)
+            {
+                visPos = _restVisualPos + new Vector3(0f, -0.08f, 0.22f);
+                visRot = _restVisualRot * Quaternion.Euler(10f, 24f, 0f);
+                wepPos = _restWeaponPos + new Vector3(Mathf.Lerp(0.18f, -0.18f, t), 0.12f, 0.26f);
+                wepRot = Quaternion.Euler(8f, Mathf.Lerp(-72f, 76f, t), 18f);
+            }
+            else
+            {
+                visPos = Vector3.Lerp(_restVisualPos + new Vector3(0f, -0.08f, 0.18f), _restVisualPos, t);
+                visRot = Quaternion.Slerp(_restVisualRot * Quaternion.Euler(10f, 24f, 0f), _restVisualRot, t);
+                wepPos = Vector3.Lerp(_restWeaponPos + new Vector3(-0.18f, 0.10f, 0.20f), _restWeaponPos, t);
+                wepRot = Quaternion.Slerp(Quaternion.Euler(8f, 76f, 18f), _restWeaponRot, t);
+            }
+        }
+
+        private void visOrTalisman(float t, ref Vector3 visPos, ref Quaternion visRot, ref Vector3 wepPos, ref Quaternion wepRot, out float sharpness)
+        {
+            sharpness = 28f;
+            if (_phase == MovePhase.Startup || _phase == MovePhase.Active)
+            {
+                visPos = _restVisualPos + new Vector3(0f, -0.12f, 0.26f);
+                visRot = _restVisualRot * Quaternion.Euler(18f, 0f, 0f);
+                wepPos = _restWeaponPos + new Vector3(0.16f, -0.08f, -0.22f);
+                wepRot = Quaternion.Euler(18f, 25f, 0f);
+            }
+            else
+            {
+                visPos = Vector3.Lerp(_restVisualPos + new Vector3(0f, -0.10f, 0.16f), _restVisualPos, t);
+                visRot = Quaternion.Slerp(_restVisualRot * Quaternion.Euler(12f, 0f, 0f), _restVisualRot, t);
+                wepPos = Vector3.Lerp(_restWeaponPos + new Vector3(0.10f, -0.04f, -0.10f), _restWeaponPos, t);
+                wepRot = Quaternion.Slerp(Quaternion.Euler(10f, 12f, 0f), _restWeaponRot, t);
+            }
+        }
+
+        private void visOrMikiri(float t, ref Vector3 visPos, ref Quaternion visRot, ref Vector3 wepPos, ref Quaternion wepRot, out bool trail, out float sharpness)
+        {
+            trail = _phase == MovePhase.Active;
+            sharpness = 34f;
+            if (_phase == MovePhase.Startup || _phase == MovePhase.Active)
+            {
+                visPos = _restVisualPos + new Vector3(0f, -0.26f, 0.22f);
+                visRot = _restVisualRot * Quaternion.Euler(20f, -14f, 0f);
+                wepPos = _restWeaponPos + new Vector3(0.08f, -0.16f, 0.16f);
+                wepRot = Quaternion.Euler(22f, -20f, 16f);
+            }
+            else
+            {
+                visPos = Vector3.Lerp(_restVisualPos + new Vector3(0f, -0.18f, 0.12f), _restVisualPos, t);
+                visRot = Quaternion.Slerp(_restVisualRot * Quaternion.Euler(12f, -8f, 0f), _restVisualRot, t);
+                wepPos = Vector3.Lerp(_restWeaponPos, _restWeaponPos, t);
+                wepRot = Quaternion.Slerp(Quaternion.Euler(12f, -10f, 8f), _restWeaponRot, t);
+            }
+        }
+
+        private void visOrHeadStomp(float t, ref Vector3 visPos, ref Quaternion visRot, ref Vector3 wepPos, ref Quaternion wepRot, out float sharpness)
+        {
+            sharpness = 30f;
+            if (_phase == MovePhase.Startup || _phase == MovePhase.Active)
+            {
+                visRot = _restVisualRot * Quaternion.Euler(Mathf.Lerp(0f, -28f, t), 0f, 0f);
+                wepPos = _restWeaponPos + new Vector3(0.14f, 0.24f, -0.10f);
+                wepRot = Quaternion.Euler(-40f, 20f, 0f);
+            }
+            else
+            {
+                visRot = Quaternion.Slerp(_restVisualRot * Quaternion.Euler(-16f, 0f, 0f), _restVisualRot, t);
+            }
+        }
+
+        private void EvaluateDeathblowIssen(
+            float t,
+            ref Vector3 visPos,
+            ref Quaternion visRot,
+            ref Vector3 wepPos,
+            ref Quaternion wepRot,
+            ref Vector3 sheathPos,
+            Vector3 sheathMouthOffset,
+            Quaternion sheathedWeaponRot,
+            out bool trail,
+            out float sharpness)
+        {
+            trail = false;
+            var activeSheathPos = _restSheathPos + new Vector3(0f, -0.16f, 0.14f);
+            if (_phase == MovePhase.Startup)
+            {
+                sheathPos = _restSheathPos + new Vector3(0f, -0.28f, 0.06f);
+                visPos = _restVisualPos + new Vector3(0f, -0.32f, 0.08f);
+                visRot = _restVisualRot * Quaternion.Euler(22f, -26f, 0f);
+                wepPos = sheathPos + sheathMouthOffset;
+                wepRot = sheathedWeaponRot;
+                sharpness = 38f;
+            }
+            else if (_phase == MovePhase.Active)
+            {
+                trail = true;
+                sheathPos = activeSheathPos;
+                visPos = _restVisualPos + new Vector3(0f, -0.18f, 0.28f);
+                visRot = _restVisualRot * Quaternion.Euler(14f, Mathf.Lerp(-26f, 38f, t), 0f);
+                wepPos = Vector3.Lerp(activeSheathPos + sheathMouthOffset, _restWeaponPos + new Vector3(0.24f, 0.02f, 0.18f), t);
+                wepRot = Quaternion.Euler(2f, Mathf.Lerp(-110f, 95f, t), 0f);
+                sharpness = 65f;
+            }
+            else
+            {
+                // Motionless post-slash zanshin, then crisp snap into sheath at Recovery frame 30/36.
+                var sheathSnap = Mathf.Clamp01((_phaseFrame - 24f) / 6f);
+                sheathPos = Vector3.Lerp(activeSheathPos, _restSheathPos, sheathSnap);
+                visPos = Vector3.Lerp(_restVisualPos + new Vector3(0f, -0.18f, 0.18f), _restVisualPos, sheathSnap);
+                visRot = Quaternion.Slerp(_restVisualRot * Quaternion.Euler(10f, 38f, 0f), _restVisualRot * Quaternion.Euler(4f, -12f, 0f), sheathSnap);
+                wepPos = Vector3.Lerp(_restWeaponPos + new Vector3(0.24f, 0.02f, 0.18f), sheathPos + sheathMouthOffset, sheathSnap);
+                wepRot = Quaternion.Slerp(Quaternion.Euler(2f, 95f, 0f), sheathedWeaponRot, sheathSnap);
+                sharpness = sheathSnap > 0.01f ? 42f : 18f;
+            }
         }
 
         private void EvaluateLight1(float t, ref Vector3 visPos, ref Quaternion visRot, ref Vector3 wepPos, ref Quaternion wepRot, out bool trail)
@@ -291,7 +476,6 @@ namespace InkBlade.Combat
             }
             else
             {
-                // Hold crisp zanshin follow-through for the first half of recovery, then return.
                 var returnT = Mathf.Clamp01((t - 0.45f) / 0.55f);
                 sheathPos = Vector3.Lerp(activeSheathPos, _restSheathPos, returnT);
                 visPos = Vector3.Lerp(_restVisualPos + new Vector3(0f, -0.20f, 0.20f), _restVisualPos, returnT);
@@ -311,14 +495,14 @@ namespace InkBlade.Combat
 
             if (active && !bladeTrail.emitting)
             {
-                var isIaiFull = _move == MoveId.Iai_DrawSlash && _isFullCharged;
-                var isIai = _move == MoveId.Iai_DrawSlash;
-                bladeTrail.widthMultiplier = isIaiFull ? 2.2f : (isIai ? 1.5f : 1.0f);
-                bladeTrail.time = isIai ? 0.22f : 0.16f;
-                var startCol = isIaiFull
-                    ? new Color(1.0f, 0.965f, 0.84f, 0.92f)   // gilded-white flash edge
-                    : new Color(0.92f, 0.90f, 0.85f, 0.72f);  // xuan-paper white edge
-                var midCol = new Color(0.12f, 0.13f, 0.15f, 0.88f); // pine-soot ink black
+                var isGold = _move == MoveId.Golden_Counter || _move == MoveId.Deathblow_Issen || (_move == MoveId.Iai_DrawSlash && _isFullCharged);
+                var isWide = _move == MoveId.Iai_DrawSlash || _move == MoveId.Deathblow_Issen || _move == MoveId.Golden_Counter;
+                bladeTrail.widthMultiplier = _move == MoveId.Deathblow_Issen ? 2.6f : (isGold ? 2.2f : (isWide ? 1.5f : 1.0f));
+                bladeTrail.time = isWide ? 0.22f : 0.16f;
+                var startCol = isGold
+                    ? new Color(1.0f, 0.965f, 0.84f, 0.92f)
+                    : new Color(0.92f, 0.90f, 0.85f, 0.72f);
+                var midCol = new Color(0.12f, 0.13f, 0.15f, 0.88f);
                 var grad = new Gradient();
                 grad.SetKeys(
                     new[]
@@ -342,41 +526,48 @@ namespace InkBlade.Combat
             }
         }
 
-        private void UpdateCrossFlash(float dt)
+        private void UpdateBillboardFlash(
+            ref float elapsed,
+            Transform root,
+            Renderer[] renderers,
+            float duration,
+            float minScale,
+            float maxScale,
+            float dt)
         {
-            if (_flashElapsed < 0f || crossFlashRoot == null)
+            if (elapsed < 0f || root == null)
             {
                 return;
             }
 
-            _flashElapsed += dt;
-            if (_flashElapsed >= FlashDuration)
+            elapsed += dt;
+            if (elapsed >= duration)
             {
-                _flashElapsed = -1f;
-                crossFlashRoot.gameObject.SetActive(false);
+                elapsed = -1f;
+                root.gameObject.SetActive(false);
                 return;
             }
 
-            var norm = _flashElapsed / FlashDuration;
+            var norm = elapsed / duration;
             var ease = 1f - (1f - norm) * (1f - norm);
-            var scale = Mathf.Lerp(0.15f, 1.35f, ease);
+            var scale = Mathf.Lerp(minScale, maxScale, ease);
             var alpha = 1f - norm * norm;
 
             var cam = UnityEngine.Camera.main;
             if (cam != null)
             {
-                crossFlashRoot.rotation = Quaternion.LookRotation(cam.transform.forward, cam.transform.up);
+                root.rotation = Quaternion.LookRotation(cam.transform.forward, cam.transform.up);
             }
 
-            crossFlashRoot.localScale = new Vector3(scale, scale, 1f);
-            if (_flashRenderers != null)
+            root.localScale = new Vector3(scale, scale, 1f);
+            if (renderers != null)
             {
                 var c = Color.Lerp(new Color(1f, 0.965f, 0.84f, alpha), new Color(0.95f, 0.788f, 0.42f, alpha), norm * 0.5f);
                 _flashBlock.SetColor(BaseColorId, c);
                 _flashBlock.SetColor(ColorId, c);
-                for (var i = 0; i < _flashRenderers.Length; i++)
+                for (var i = 0; i < renderers.Length; i++)
                 {
-                    _flashRenderers[i].SetPropertyBlock(_flashBlock);
+                    renderers[i].SetPropertyBlock(_flashBlock);
                 }
             }
         }

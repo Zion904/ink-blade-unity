@@ -1,0 +1,29 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: b673762d796218e48bfaa12ee24588bf, type: 3}
+  m_Name: Move_Golden_Counter
+  m_EditorClassIdentifier: 
+  moveId: 6
+  startupFrames: 7
+  activeFrames: 4
+  recoveryFrames: 16
+  cancelFromRecoveryFrame: 6
+  dashDistance: 1.8
+  unchargedDistanceScale: 1
+  postureDamage: 30
+  internalInjury: 20
+  hpDamage: 42
+  unchargedDamageScale: 1
+  hitstopFrames: 6
+  unchargedHitstopFrames: 6
+  chargeFullFrames: 0
+  chargeMaxFrames: 0

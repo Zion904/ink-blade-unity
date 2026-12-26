@@ -23,11 +23,13 @@ namespace InkBlade.Input
         public Vector2 MouseLookDelta { get; private set; }
         public Vector2 GamepadLookInput { get; private set; }
         public bool IsUsingGamepad { get; private set; }
+        public bool IsDeflectHeld { get; private set; }
         public bool IsCursorLocked => Cursor.lockState == CursorLockMode.Locked;
 
         public event Action OnAttackPressed;
         public event Action OnAttackReleased;
         public event Action OnDeflectPressed;
+        public event Action OnDeflectReleased;
         public event Action OnDashPressed;
         public event Action OnJumpPressed;
         public event Action OnTalismanPressed;
@@ -57,6 +59,7 @@ namespace InkBlade.Input
             MoveInput = Vector2.zero;
             MouseLookDelta = Vector2.zero;
             GamepadLookInput = Vector2.zero;
+            IsDeflectHeld = false;
         }
 
         private void OnDestroy()
@@ -123,6 +126,7 @@ namespace InkBlade.Input
             _attackAction.started += HandleAttackStarted;
             _attackAction.canceled += HandleAttackCanceled;
             _deflectAction.started += HandleDeflectStarted;
+            _deflectAction.canceled += HandleDeflectCanceled;
             _dashAction.started += HandleDashStarted;
             _jumpAction.started += HandleJumpStarted;
             _talismanAction.started += HandleTalismanStarted;
@@ -138,6 +142,7 @@ namespace InkBlade.Input
             _attackAction.started -= HandleAttackStarted;
             _attackAction.canceled -= HandleAttackCanceled;
             _deflectAction.started -= HandleDeflectStarted;
+            _deflectAction.canceled -= HandleDeflectCanceled;
             _dashAction.started -= HandleDashStarted;
             _jumpAction.started -= HandleJumpStarted;
             _talismanAction.started -= HandleTalismanStarted;
@@ -206,7 +211,14 @@ namespace InkBlade.Input
         private void HandleDeflectStarted(InputAction.CallbackContext ctx)
         {
             UpdateActiveDevice(ctx.control?.device);
+            IsDeflectHeld = true;
             OnDeflectPressed?.Invoke();
+        }
+
+        private void HandleDeflectCanceled(InputAction.CallbackContext ctx)
+        {
+            IsDeflectHeld = false;
+            OnDeflectReleased?.Invoke();
         }
 
         private void HandleDashStarted(InputAction.CallbackContext ctx)

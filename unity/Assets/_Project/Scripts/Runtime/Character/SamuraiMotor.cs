@@ -55,12 +55,15 @@ namespace InkBlade.Character
         public InputBuffer InputBuffer => _inputBuffer;
         public AttackPressTracker AttackTracker => _attackTracker;
         public bool IsAttackHeld => _attackTracker.IsHolding;
+        public bool IsDeflectHeld => inputReader != null && inputReader.IsDeflectHeld;
+        public bool IsAirborne => _controller != null && !_controller.isGrounded && _coyoteFrames == 0;
+        public bool IsDashInvulnerable => _state == MotorState.DashActive;
         public int CurrentHitstopFrames => _clock.HitstopFrames;
         public string StateName => _isCombatOverrideActive ? "Combat" : _state.ToString();
         public string LastAction => _lastAction;
         public bool IsGrounded => _controller != null && _controller.isGrounded;
 
-        public event Action<int> OnCombatLogicTick;
+        public event Action<int, bool> OnCombatLogicTick;
 
         public void SetCombatMotionOverride(bool active, Vector3 horizontalVelocity, Vector3 facingDirection)
         {
@@ -72,6 +75,37 @@ namespace InkBlade.Character
         public void TriggerHitstop(int frames)
         {
             _clock.TriggerHitstop(frames);
+        }
+
+        public void TriggerVerticalBounce(float height)
+        {
+            if (height <= 0f)
+            {
+                return;
+            }
+
+            _verticalVelocity = Mathf.Sqrt(2f * -Gravity * height);
+            _coyoteFrames = 0;
+        }
+
+        public void ResetForDuel(Vector3 position, Quaternion rotation)
+        {
+            var wasEnabled = _controller != null && _controller.enabled;
+            if (_controller != null) _controller.enabled = false;
+            transform.SetPositionAndRotation(position, rotation);
+            if (_controller != null) _controller.enabled = wasEnabled;
+
+            _verticalVelocity = 0f;
+            _state = MotorState.Locomotion;
+            _stateFrame = 0;
+            _dashCooldownFrames = 0;
+            _coyoteFrames = CoyoteMaxFrames;
+            _isCombatOverrideActive = false;
+            _combatHorizontalVelocity = Vector3.zero;
+            _clock.Reset();
+            _inputBuffer.Clear();
+            _attackTracker.Reset();
+            _lastAction = "DuelReset";
         }
 
         public void ForceStartDashFromCancel()
@@ -155,13 +189,6 @@ namespace InkBlade.Character
 
             switch (_state)
             {
-                case MotorState.Locomotion:
-                    OnCombatLogicTick?.Invoke(frame);
-                    if (!_isCombatOverrideActive && _state == MotorState.Locomotion)
-                    {
-                        TryConsumeMovementActions(frame);
-                    }
-                    break;
                 case MotorState.DashStartup:
                     _stateFrame++;
                     if (_stateFrame >= DashStartupFrames)
@@ -180,25 +207,29 @@ namespace InkBlade.Character
                     break;
                 case MotorState.DashRecovery:
                     _stateFrame++;
-                    if (_stateFrame >= DashCancelFromRecoveryFrame)
-                    {
-                        OnCombatLogicTick?.Invoke(frame);
-                        if (_isCombatOverrideActive)
-                        {
-                            _state = MotorState.Locomotion;
-                            _stateFrame = 0;
-                        }
-                        else if (_state == MotorState.DashRecovery)
-                        {
-                            TryConsumeMovementActions(frame);
-                        }
-                    }
-                    if (_state == MotorState.DashRecovery && _stateFrame >= DashRecoveryFrames)
+                    if (_stateFrame >= DashRecoveryFrames)
                     {
                         _state = MotorState.Locomotion;
                         _stateFrame = 0;
                     }
                     break;
+            }
+
+            var allowPlayerAction =
+                (_state == MotorState.Locomotion) ||
+                (_state == MotorState.DashRecovery && _stateFrame >= DashCancelFromRecoveryFrame);
+
+            // Advance world/enemy/talisman/hit logic unconditionally every 60Hz frame, even while dashing.
+            OnCombatLogicTick?.Invoke(frame, allowPlayerAction);
+
+            if (_isCombatOverrideActive && _state == MotorState.DashRecovery)
+            {
+                _state = MotorState.Locomotion;
+                _stateFrame = 0;
+            }
+            else if (!_isCombatOverrideActive && allowPlayerAction && (_state == MotorState.Locomotion || _state == MotorState.DashRecovery))
+            {
+                TryConsumeMovementActions(frame);
             }
 
             if (OnCombatLogicTick == null)

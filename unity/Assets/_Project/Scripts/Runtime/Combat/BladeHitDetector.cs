@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using InkBlade.Arena;
 using InkBlade.Character;
+using InkBlade.Enemy;
 using UnityEngine;
 
 namespace InkBlade.Combat
@@ -66,7 +67,10 @@ namespace InkBlade.Combat
             }
 
             var isIai = fsm.CurrentMove == MoveId.Iai_DrawSlash;
-            var isHeavy = isIai || fsm.CurrentMove == MoveId.Light_3;
+            var isHeavy = isIai ||
+                          fsm.CurrentMove == MoveId.Light_3 ||
+                          fsm.CurrentMove == MoveId.Golden_Counter ||
+                          fsm.CurrentMove == MoveId.Deathblow_Issen;
             var rootPos = transform.position + Vector3.up * 1.15f;
             var basePos = sockets.BladeBase != null ? sockets.BladeBase.position : rootPos;
             var tipPos = sockets.BladeTip != null ? sockets.BladeTip.position : rootPos + transform.forward * 1.1f;
@@ -86,7 +90,7 @@ namespace InkBlade.Combat
             ProcessCapsule(basePos, tipPos, isIai ? 0.50f : 0.30f, fsm, motor, audioSynth, cameraRig, isIai, isHeavy, ref slicedNow, ref dummiesHitNow);
             // 2. Tip trajectory sweep between frames.
             ProcessCapsule(_prevTipPos, tipPos, isIai ? 0.55f : 0.35f, fsm, motor, audioSynth, cameraRig, isIai, isHeavy, ref slicedNow, ref dummiesHitNow);
-            // 3. Anti-tunneling forward dash envelope (critical for 4.5m Iai dash against 0.11m bamboo).
+            // 3. Anti-tunneling forward dash envelope (covers 4.5m Iai and 6.0m Issen dashes).
             var forwardOffset = transform.forward * (isIai ? 0.95f : 0.70f);
             ProcessCapsule(
                 _prevRootPos + forwardOffset * 0.4f,
@@ -134,11 +138,41 @@ namespace InkBlade.Combat
                     if (bamboo.Slice(hitPos, slashDir, isIai))
                     {
                         slicedNow++;
-                        // TriggerHitstop uses Max internally so multi-slice never stacks excessively.
                         motor?.TriggerHitstop(isIai ? 3 : 2);
                         audioSynth?.PlayBambooSlice();
                         cameraRig?.TriggerShake(isIai ? 0.08f : 0.04f, 0.10f);
                     }
+                    continue;
+                }
+
+                var ronin = col.GetComponentInParent<RoninEnemy>();
+                if (ronin != null && _hitIds.Add(ronin.GetInstanceID()))
+                {
+                    if (fsm.CurrentMove == MoveId.Deathblow_Issen)
+                    {
+                        // Deathblow lethal damage executes cleanly at 36F delayed sheath burst.
+                        continue;
+                    }
+
+                    if (fsm.CurrentMove == MoveId.Talisman_Dash)
+                    {
+                        ronin.ReceiveTalismanHit(fsm.GetCurrentHpDamage(), fsm.GetCurrentPostureDamage());
+                        fsm.NotifyTalismanAffixed();
+                        motor?.TriggerHitstop(fsm.GetCurrentHitstopFrames());
+                        cameraRig?.TriggerShake(0.07f, 0.10f);
+                    }
+                    else if (fsm.CurrentMove != MoveId.Mikiri_Counter && fsm.CurrentMove != MoveId.HeadStomp_Counter)
+                    {
+                        ronin.ReceiveAttackHit(
+                            fsm.GetCurrentHpDamage(),
+                            fsm.GetCurrentPostureDamage(),
+                            fsm.GetCurrentInternalInjury(),
+                            isHeavy);
+                        motor?.TriggerHitstop(fsm.GetCurrentHitstopFrames());
+                        audioSynth?.PlayDummyHit(isHeavy);
+                        cameraRig?.TriggerShake(isIai ? 0.12f : 0.06f, isIai ? 0.16f : 0.09f);
+                    }
+                    dummiesHitNow++;
                     continue;
                 }
 

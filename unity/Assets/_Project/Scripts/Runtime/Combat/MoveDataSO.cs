@@ -9,7 +9,12 @@ namespace InkBlade.Combat
         Light_2 = 2,
         Light_3 = 3,
         Iai_Charge = 4,
-        Iai_DrawSlash = 5
+        Iai_DrawSlash = 5,
+        Golden_Counter = 6,
+        Talisman_Dash = 7,
+        Mikiri_Counter = 8,
+        HeadStomp_Counter = 9,
+        Deathblow_Issen = 10
     }
 
     public enum MovePhase

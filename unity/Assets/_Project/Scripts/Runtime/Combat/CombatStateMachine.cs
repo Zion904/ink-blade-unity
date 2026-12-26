@@ -6,6 +6,10 @@ namespace InkBlade.Combat
 {
     public sealed class CombatStateMachine
     {
+        public const int GoldenCounterWindowFrames = 15;
+        public const int IssenSheathClickRecoveryFrame = 30;
+        public const int IssenBurstRecoveryFrame = 36;
+
         private static readonly float[] IaiBurstWeights =
         {
             0.20f, 0.22f, 0.20f, 0.14f, 0.10f, 0.08f, 0.06f
@@ -16,6 +20,15 @@ namespace InkBlade.Combat
         private readonly MoveSpec _light3;
         private readonly MoveSpec _iaiCharge;
         private readonly MoveSpec _iaiDrawSlash;
+        private readonly MoveSpec _goldenCounter;
+        private readonly MoveSpec _talismanDash;
+        private readonly MoveSpec _mikiriCounter;
+        private readonly MoveSpec _headStompCounter;
+        private readonly MoveSpec _deathblowIssen;
+
+        private bool _issenSheathFired;
+        private bool _issenBurstFired;
+        private bool _talismanHitCancelUnlocked;
 
         public MoveId CurrentMove { get; private set; }
         public MovePhase CurrentPhase { get; private set; }
@@ -27,26 +40,73 @@ namespace InkBlade.Combat
         public int AttackInstanceId { get; private set; }
         public MoveSpec CurrentSpec { get; private set; }
 
-        public bool IsBusy => CurrentMove != MoveId.None;
+        public int DeflectWindowRemaining { get; private set; }
+        public bool IsInPerfectDeflectWindow => DeflectWindowRemaining > 0;
+        public int GoldenCounterWindowRemaining { get; private set; }
+        public bool IsInGoldenCounterWindow => GoldenCounterWindowRemaining > 0;
+        public int PlayerStaggerFrames { get; private set; }
+        public bool IsStaggered => PlayerStaggerFrames > 0;
+
+        public bool IsInvulnerable =>
+            CurrentMove == MoveId.Mikiri_Counter ||
+            CurrentMove == MoveId.HeadStomp_Counter ||
+            CurrentMove == MoveId.Deathblow_Issen;
+
+        public bool IsBusy => CurrentMove != MoveId.None || PlayerStaggerFrames > 0;
         public bool IsInActiveHitWindow => CurrentPhase == MovePhase.Active;
 
         public event Action<MoveId, bool> OnMoveStarted;
         public event Action OnIaiChargeFull;
         public event Action<MoveId, bool> OnActiveWindowStarted;
         public event Action OnDashCancelRequested;
+        public event Action OnDeflectWindowOpened;
+        public event Action OnTalismanConsumedQi;
+        public event Action OnIssenSheathClick;
+        public event Action OnIssenDelayedBurst;
 
+        // Backward-compatible Stage 2 constructor (populates Stage 3 moves with defaults).
         public CombatStateMachine(
             MoveSpec light1,
             MoveSpec light2,
             MoveSpec light3,
             MoveSpec iaiCharge,
             MoveSpec iaiDrawSlash)
+            : this(
+                light1,
+                light2,
+                light3,
+                iaiCharge,
+                iaiDrawSlash,
+                DefaultGoldenCounter(),
+                DefaultTalismanDash(),
+                DefaultMikiriCounter(),
+                DefaultHeadStompCounter(),
+                DefaultDeathblowIssen())
+        {
+        }
+
+        public CombatStateMachine(
+            MoveSpec light1,
+            MoveSpec light2,
+            MoveSpec light3,
+            MoveSpec iaiCharge,
+            MoveSpec iaiDrawSlash,
+            MoveSpec goldenCounter,
+            MoveSpec talismanDash,
+            MoveSpec mikiriCounter,
+            MoveSpec headStompCounter,
+            MoveSpec deathblowIssen)
         {
             _light1 = light1;
             _light2 = light2;
             _light3 = light3;
             _iaiCharge = iaiCharge;
             _iaiDrawSlash = iaiDrawSlash;
+            _goldenCounter = goldenCounter;
+            _talismanDash = talismanDash;
+            _mikiriCounter = mikiriCounter;
+            _headStompCounter = headStompCounter;
+            _deathblowIssen = deathblowIssen;
         }
 
         public static CombatStateMachine CreateDefault()
@@ -56,11 +116,57 @@ namespace InkBlade.Combat
                 new MoveSpec(MoveId.Light_2, 6, 4, 17, 6, 0.9f, 1f, 14, 7, 20, 1f, 3, 3),
                 new MoveSpec(MoveId.Light_3, 11, 5, 24, 10, 1.4f, 1f, 22, 12, 30, 1f, 5, 5),
                 new MoveSpec(MoveId.Iai_Charge, 0, 30, 90, 0, 0f, 1f, 0, 0, 0, 1f, 0, 0, 30, 90),
-                new MoveSpec(MoveId.Iai_DrawSlash, 6, 5, 18, 8, 4.5f, 0.6f, 42, 28, 65, 0.55f, 7, 4));
+                new MoveSpec(MoveId.Iai_DrawSlash, 6, 5, 18, 8, 4.5f, 0.6f, 42, 28, 65, 0.55f, 7, 4),
+                DefaultGoldenCounter(),
+                DefaultTalismanDash(),
+                DefaultMikiriCounter(),
+                DefaultHeadStompCounter(),
+                DefaultDeathblowIssen());
+        }
+
+        private static MoveSpec DefaultGoldenCounter() =>
+            new MoveSpec(MoveId.Golden_Counter, 7, 4, 16, 6, 1.8f, 1f, 30, 20, 42, 1f, 6, 6);
+
+        private static MoveSpec DefaultTalismanDash() =>
+            new MoveSpec(MoveId.Talisman_Dash, 8, 4, 18, 8, 2.8f, 1f, 16, 0, 10, 1f, 4, 4);
+
+        private static MoveSpec DefaultMikiriCounter() =>
+            new MoveSpec(MoveId.Mikiri_Counter, 4, 12, 18, 10, 1.6f, 1f, 48, 22, 24, 1f, 6, 6);
+
+        private static MoveSpec DefaultHeadStompCounter() =>
+            new MoveSpec(MoveId.HeadStomp_Counter, 6, 8, 16, 6, 0f, 1f, 45, 16, 15, 1f, 5, 5);
+
+        private static MoveSpec DefaultDeathblowIssen() =>
+            new MoveSpec(MoveId.Deathblow_Issen, 10, 6, 36, 99, 6.0f, 1f, 0, 0, 999, 1f, 8, 8);
+
+        public void TickPassiveTimers()
+        {
+            if (DeflectWindowRemaining > 0) DeflectWindowRemaining--;
+            if (GoldenCounterWindowRemaining > 0) GoldenCounterWindowRemaining--;
+            if (PlayerStaggerFrames > 0) PlayerStaggerFrames--;
         }
 
         public void Tick(int currentFrame, InputBuffer buffer, bool isAttackCurrentlyHeld)
         {
+            Tick(currentFrame, buffer, isAttackCurrentlyHeld, false, false);
+        }
+
+        public void Tick(
+            int currentFrame,
+            InputBuffer buffer,
+            bool isAttackCurrentlyHeld,
+            bool canExecuteDeathblow,
+            bool canUseTalisman)
+        {
+            if (DeflectWindowRemaining > 0) DeflectWindowRemaining--;
+            if (GoldenCounterWindowRemaining > 0) GoldenCounterWindowRemaining--;
+
+            if (PlayerStaggerFrames > 0)
+            {
+                PlayerStaggerFrames--;
+                return;
+            }
+
             if (buffer == null)
             {
                 return;
@@ -68,7 +174,7 @@ namespace InkBlade.Combat
 
             if (CurrentMove == MoveId.None)
             {
-                TryEnterFromIdle(currentFrame, buffer, isAttackCurrentlyHeld);
+                TryEnterFromIdle(currentFrame, buffer, isAttackCurrentlyHeld, canExecuteDeathblow, canUseTalisman);
                 return;
             }
 
@@ -78,15 +184,69 @@ namespace InkBlade.Combat
                 return;
             }
 
-            if (CurrentPhase == MovePhase.Recovery && PhaseFrame >= CurrentSpec.CancelFromRecoveryFrame)
+            if (CurrentMove == MoveId.Talisman_Dash && _talismanHitCancelUnlocked)
             {
-                if (TryCancelFromRecovery(currentFrame, buffer, isAttackCurrentlyHeld))
+                if (TryCancelTalismanQuick(currentFrame, buffer))
                 {
                     return;
                 }
             }
 
-            AdvanceAttackFrame(currentFrame, buffer, isAttackCurrentlyHeld);
+            if (CurrentPhase == MovePhase.Recovery && PhaseFrame >= CurrentSpec.CancelFromRecoveryFrame)
+            {
+                if (TryCancelFromRecovery(currentFrame, buffer, isAttackCurrentlyHeld, canExecuteDeathblow, canUseTalisman))
+                {
+                    return;
+                }
+            }
+
+            AdvanceAttackFrame(currentFrame, buffer, isAttackCurrentlyHeld, canExecuteDeathblow, canUseTalisman);
+        }
+
+        public void NotifyDeflectSuccess()
+        {
+            GoldenCounterWindowRemaining = GoldenCounterWindowFrames;
+        }
+
+        public void NotifyTalismanAffixed()
+        {
+            if (CurrentMove == MoveId.Talisman_Dash)
+            {
+                _talismanHitCancelUnlocked = true;
+            }
+        }
+
+        public void ApplyPlayerStagger(int frames)
+        {
+            if (frames <= 0)
+            {
+                return;
+            }
+
+            ForceIdle();
+            PlayerStaggerFrames = Math.Max(PlayerStaggerFrames, frames);
+        }
+
+        public bool TryTriggerMikiri()
+        {
+            if (CurrentMove == MoveId.Deathblow_Issen || IsStaggered)
+            {
+                return false;
+            }
+
+            EnterAttackMove(_mikiriCounter, false);
+            return true;
+        }
+
+        public bool TryTriggerHeadStomp()
+        {
+            if (CurrentMove == MoveId.Deathblow_Issen || IsStaggered)
+            {
+                return false;
+            }
+
+            EnterAttackMove(_headStompCounter, false);
+            return true;
         }
 
         public float GetCurrentForwardSpeed()
@@ -96,9 +256,10 @@ namespace InkBlade.Combat
                 return 0f;
             }
 
+            var dt = GameBootstrapMarker.CombatFixedDeltaTime;
             if (CurrentMove == MoveId.Iai_DrawSlash)
             {
-                var burstStart = Math.Max(1, CurrentSpec.StartupFrames - 1); // last 2 Startup + all 5 Active = 7F
+                var burstStart = Math.Max(1, CurrentSpec.StartupFrames - 1);
                 var burstIndex = MoveFrame - burstStart;
                 var burstEnd = CurrentSpec.StartupFrames + CurrentSpec.ActiveFrames;
                 if (MoveFrame < burstStart || MoveFrame > burstEnd || burstIndex < 0 || burstIndex >= IaiBurstWeights.Length)
@@ -107,18 +268,45 @@ namespace InkBlade.Combat
                 }
 
                 var dist = CurrentSpec.DashDistance * (ActiveMoveWasFullCharged ? 1f : CurrentSpec.UnchargedDistanceScale);
-                return (dist * IaiBurstWeights[burstIndex]) / GameBootstrapMarker.CombatFixedDeltaTime;
+                return (dist * IaiBurstWeights[burstIndex]) / dt;
             }
 
-            var lungeStart = Math.Max(1, CurrentSpec.StartupFrames - 2);
-            var lungeEnd = CurrentSpec.StartupFrames + CurrentSpec.ActiveFrames;
-            var lungeFrames = lungeEnd - lungeStart + 1;
-            if (MoveFrame < lungeStart || MoveFrame > lungeEnd || lungeFrames <= 0)
+            if (CurrentMove == MoveId.Deathblow_Issen)
+            {
+                var burstStart = Math.Max(1, CurrentSpec.StartupFrames - 1); // last 2 Startup + 6 Active = 8F
+                var burstEnd = CurrentSpec.StartupFrames + CurrentSpec.ActiveFrames;
+                var frames = burstEnd - burstStart + 1;
+                if (MoveFrame < burstStart || MoveFrame > burstEnd || frames <= 0)
+                {
+                    return 0f;
+                }
+                return CurrentSpec.DashDistance / (frames * dt);
+            }
+
+            if (CurrentMove == MoveId.Mikiri_Counter)
+            {
+                var lungeEnd = CurrentSpec.StartupFrames + Math.Min(4, CurrentSpec.ActiveFrames);
+                if (MoveFrame < 1 || MoveFrame > lungeEnd || lungeEnd <= 0)
+                {
+                    return 0f;
+                }
+                return CurrentSpec.DashDistance / (lungeEnd * dt);
+            }
+
+            if (CurrentSpec.DashDistance <= 0f)
             {
                 return 0f;
             }
 
-            return CurrentSpec.DashDistance / (lungeFrames * GameBootstrapMarker.CombatFixedDeltaTime);
+            var lungeStart = Math.Max(1, CurrentSpec.StartupFrames - 2);
+            var end = CurrentSpec.StartupFrames + CurrentSpec.ActiveFrames;
+            var lungeFrames = end - lungeStart + 1;
+            if (MoveFrame < lungeStart || MoveFrame > end || lungeFrames <= 0)
+            {
+                return 0f;
+            }
+
+            return CurrentSpec.DashDistance / (lungeFrames * dt);
         }
 
         public int GetCurrentPostureDamage() => ScaleDamage(CurrentSpec.PostureDamage);
@@ -144,10 +332,52 @@ namespace InkBlade.Combat
             ChargeFrames = 0;
             IsIaiFullCharged = false;
             ActiveMoveWasFullCharged = false;
+            _talismanHitCancelUnlocked = false;
+            _issenSheathFired = false;
+            _issenBurstFired = false;
         }
 
-        private void TryEnterFromIdle(int currentFrame, InputBuffer buffer, bool isAttackCurrentlyHeld)
+        public void ResetAll()
         {
+            ForceIdle();
+            DeflectWindowRemaining = 0;
+            GoldenCounterWindowRemaining = 0;
+            PlayerStaggerFrames = 0;
+        }
+
+        private void OpenDeflectWindow()
+        {
+            DeflectWindowRemaining = GameBootstrapMarker.DeflectWindowFrames;
+            OnDeflectWindowOpened?.Invoke();
+        }
+
+        private void TryEnterFromIdle(
+            int currentFrame,
+            InputBuffer buffer,
+            bool isAttackCurrentlyHeld,
+            bool canExecuteDeathblow,
+            bool canUseTalisman)
+        {
+            if (buffer.TryConsume(CombatAction.Deflect, currentFrame))
+            {
+                OpenDeflectWindow();
+                return;
+            }
+
+            if (canExecuteDeathblow && buffer.TryConsume(CombatAction.AttackLight, currentFrame))
+            {
+                GoldenCounterWindowRemaining = 0;
+                EnterAttackMove(_deathblowIssen, false);
+                return;
+            }
+
+            if (canUseTalisman && buffer.TryConsume(CombatAction.Talisman, currentFrame))
+            {
+                OnTalismanConsumedQi?.Invoke();
+                EnterAttackMove(_talismanDash, false);
+                return;
+            }
+
             if (buffer.TryConsume(CombatAction.AttackHoldTrigger, currentFrame))
             {
                 EnterIaiCharge(currentFrame, buffer, isAttackCurrentlyHeld);
@@ -156,7 +386,15 @@ namespace InkBlade.Combat
 
             if (buffer.TryConsume(CombatAction.AttackLight, currentFrame))
             {
-                EnterAttackMove(_light1, false);
+                if (GoldenCounterWindowRemaining > 0)
+                {
+                    GoldenCounterWindowRemaining = 0;
+                    EnterAttackMove(_goldenCounter, false);
+                }
+                else
+                {
+                    EnterAttackMove(_light1, false);
+                }
             }
         }
 
@@ -191,6 +429,7 @@ namespace InkBlade.Combat
             if (buffer.TryConsume(CombatAction.Deflect, currentFrame))
             {
                 ForceIdle();
+                OpenDeflectWindow();
                 return;
             }
 
@@ -216,7 +455,7 @@ namespace InkBlade.Combat
             }
         }
 
-        private bool TryCancelFromRecovery(int currentFrame, InputBuffer buffer, bool isAttackCurrentlyHeld)
+        private bool TryCancelTalismanQuick(int currentFrame, InputBuffer buffer)
         {
             if (buffer.TryConsume(CombatAction.Dash, currentFrame))
             {
@@ -228,6 +467,55 @@ namespace InkBlade.Combat
             if (buffer.TryConsume(CombatAction.Deflect, currentFrame))
             {
                 ForceIdle();
+                OpenDeflectWindow();
+                return true;
+            }
+
+            return false;
+        }
+
+        private bool TryCancelFromRecovery(
+            int currentFrame,
+            InputBuffer buffer,
+            bool isAttackCurrentlyHeld,
+            bool canExecuteDeathblow,
+            bool canUseTalisman)
+        {
+            if (CurrentMove == MoveId.Deathblow_Issen)
+            {
+                return false;
+            }
+
+            if (buffer.TryConsume(CombatAction.Dash, currentFrame))
+            {
+                ForceIdle();
+                OnDashCancelRequested?.Invoke();
+                return true;
+            }
+
+            if (buffer.TryConsume(CombatAction.Deflect, currentFrame))
+            {
+                ForceIdle();
+                OpenDeflectWindow();
+                return true;
+            }
+
+            if (canExecuteDeathblow && buffer.TryConsume(CombatAction.AttackLight, currentFrame))
+            {
+                GoldenCounterWindowRemaining = 0;
+                EnterAttackMove(_deathblowIssen, false);
+                return true;
+            }
+
+            if (CurrentMove == MoveId.Talisman_Dash)
+            {
+                return false;
+            }
+
+            if (canUseTalisman && buffer.TryConsume(CombatAction.Talisman, currentFrame))
+            {
+                OnTalismanConsumedQi?.Invoke();
+                EnterAttackMove(_talismanDash, false);
                 return true;
             }
 
@@ -243,6 +531,12 @@ namespace InkBlade.Combat
                 return true;
             }
 
+            if (CurrentMove == MoveId.Golden_Counter && buffer.TryConsume(CombatAction.AttackLight, currentFrame))
+            {
+                EnterAttackMove(_light2, false);
+                return true;
+            }
+
             if (CurrentMove == MoveId.Light_2 && buffer.TryConsume(CombatAction.AttackLight, currentFrame))
             {
                 EnterAttackMove(_light3, false);
@@ -252,7 +546,12 @@ namespace InkBlade.Combat
             return false;
         }
 
-        private void AdvanceAttackFrame(int currentFrame, InputBuffer buffer, bool isAttackCurrentlyHeld)
+        private void AdvanceAttackFrame(
+            int currentFrame,
+            InputBuffer buffer,
+            bool isAttackCurrentlyHeld,
+            bool canExecuteDeathblow,
+            bool canUseTalisman)
         {
             MoveFrame++;
             var prevPhase = CurrentPhase;
@@ -275,15 +574,32 @@ namespace InkBlade.Combat
             {
                 CurrentPhase = MovePhase.Recovery;
                 PhaseFrame = MoveFrame - CurrentSpec.StartupFrames - CurrentSpec.ActiveFrames;
+
+                if (CurrentMove == MoveId.Deathblow_Issen)
+                {
+                    if (!_issenSheathFired && PhaseFrame >= IssenSheathClickRecoveryFrame)
+                    {
+                        _issenSheathFired = true;
+                        OnIssenSheathClick?.Invoke();
+                    }
+
+                    if (!_issenBurstFired && PhaseFrame >= IssenBurstRecoveryFrame)
+                    {
+                        _issenBurstFired = true;
+                        OnIssenDelayedBurst?.Invoke();
+                    }
+                    return;
+                }
+
                 if (PhaseFrame >= CurrentSpec.CancelFromRecoveryFrame)
                 {
-                    TryCancelFromRecovery(currentFrame, buffer, isAttackCurrentlyHeld);
+                    TryCancelFromRecovery(currentFrame, buffer, isAttackCurrentlyHeld, canExecuteDeathblow, canUseTalisman);
                 }
             }
             else
             {
                 ForceIdle();
-                TryEnterFromIdle(currentFrame, buffer, isAttackCurrentlyHeld);
+                TryEnterFromIdle(currentFrame, buffer, isAttackCurrentlyHeld, canExecuteDeathblow, canUseTalisman);
             }
         }
 
@@ -296,6 +612,9 @@ namespace InkBlade.Combat
             ChargeFrames = 0;
             IsIaiFullCharged = false;
             ActiveMoveWasFullCharged = isFullCharged;
+            _talismanHitCancelUnlocked = false;
+            _issenSheathFired = false;
+            _issenBurstFired = false;
             AttackInstanceId++;
 
             if (spec.StartupFrames > 0)

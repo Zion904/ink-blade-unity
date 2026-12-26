@@ -10,7 +10,7 @@ namespace InkBlade.UI
 {
     public sealed class Stage1DebugHud : MonoBehaviour
     {
-        [SerializeField] private bool showHud = true;
+        [SerializeField] private bool showHud = false;
         [SerializeField] private SamuraiMotor motor;
         [SerializeField] private PlayerInputReader inputReader;
         [SerializeField] private LockOnController lockOnController;
@@ -77,15 +77,26 @@ namespace InkBlade.UI
             var bambooSliced = SliceableBamboo.SlicedCount;
             var bambooTotal = SliceableBamboo.AllBamboos.Count;
 
+            var roninInfo = "None";
+            if (combatController != null && combatController.Ronin != null)
+            {
+                var r = combatController.Ronin;
+                roninInfo = $"{r.StateMachine.State}/{r.StateMachine.CurrentMove} HP={r.Vitals.CurrentHp} Int={r.Vitals.InternalInjury} Pos={r.Vitals.CurrentPosture}";
+            }
+
+            var qi = combatController != null ? combatController.PlayerVitals.CurrentQi : 0;
+            var lastEvt = combatController != null ? combatController.LastCombatEvent : "-";
+
             var text =
-                $"InkBlade Stage 2 [F1 Toggle | R Reset Bamboo]\n" +
+                $"InkBlade Stage 3 Debug [F1 Toggle]\n" +
                 $"FPS: {fps:0.0} | 60Hz Frame: {frame} | Hitstop: {hitstop}F\n" +
                 $"Device: {device} | Cursor: {cursor}\n" +
                 $"Lock-On: {lockedName} | State: {state}\n" +
-                $"Move: {moveName} ({phaseName}) | Charge: {chargeText}\n" +
-                $"Bamboo Sliced: {bambooSliced}/{bambooTotal} | Last: {lastAction}";
+                $"Move: {moveName} ({phaseName}) | Charge: {chargeText} | Qi: {qi}\n" +
+                $"Ronin: {roninInfo}\n" +
+                $"Bamboo: {bambooSliced}/{bambooTotal} | Evt: {lastEvt} | Last: {lastAction}";
 
-            GUI.Box(new Rect(14, 14, 370, 126), text, _boxStyle);
+            GUI.Box(new Rect(14, 140, 420, 142), text, _boxStyle);
         }
     }
 }

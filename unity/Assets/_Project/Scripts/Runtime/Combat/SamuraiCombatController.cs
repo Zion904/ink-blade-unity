@@ -1,6 +1,7 @@
 using InkBlade.Arena;
 using InkBlade.Camera;
 using InkBlade.Character;
+using InkBlade.Enemy;
 using InkBlade.Input;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -9,6 +10,8 @@ namespace InkBlade.Combat
 {
     public sealed class SamuraiCombatController : MonoBehaviour
     {
+        private const float DeathblowRange = 4.6f;
+
         [Header("References")]
         [SerializeField] private SamuraiMotor motor;
         [SerializeField] private PlayerInputReader inputReader;
@@ -17,22 +20,54 @@ namespace InkBlade.Combat
         [SerializeField] private WhiteboxBladeAnimator bladeAnimator;
         [SerializeField] private BladeHitDetector hitDetector;
         [SerializeField] private CombatAudioSynth audioSynth;
+        [SerializeField] private RoninEnemy roninEnemy;
 
-        [Header("Move Data Assets")]
+        [Header("Stage 2 Move Data Assets")]
         [SerializeField] private MoveDataSO light1Move;
         [SerializeField] private MoveDataSO light2Move;
         [SerializeField] private MoveDataSO light3Move;
         [SerializeField] private MoveDataSO iaiChargeMove;
         [SerializeField] private MoveDataSO iaiDrawSlashMove;
 
+        [Header("Stage 3 Move Data Assets")]
+        [SerializeField] private MoveDataSO goldenCounterMove;
+        [SerializeField] private MoveDataSO talismanDashMove;
+        [SerializeField] private MoveDataSO mikiriCounterMove;
+        [SerializeField] private MoveDataSO headStompCounterMove;
+        [SerializeField] private MoveDataSO deathblowIssenMove;
+
+        private readonly CombatVitalStats _playerVitals = CombatVitalStats.CreatePlayer();
         private CombatStateMachine _fsm;
         private Vector3 _lockedAttackDirection = Vector3.forward;
+        private Vector3 _spawnPos;
+        private Quaternion _spawnRot;
+        private int _lastProcessedEnemyHitId = -1;
+        private float _playerAutoResetTimer;
 
+        public CombatVitalStats PlayerVitals => _playerVitals;
+        public RoninEnemy Ronin => roninEnemy;
         public string CurrentMoveName => _fsm != null ? _fsm.CurrentMove.ToString() : "None";
         public string CurrentPhaseName => _fsm != null ? _fsm.CurrentPhase.ToString() : "None";
         public int ChargeFrames => _fsm != null ? _fsm.ChargeFrames : 0;
         public bool IsIaiFullCharged => _fsm != null && _fsm.IsIaiFullCharged;
+        public bool IsInGoldenCounterWindow => _fsm != null && _fsm.IsInGoldenCounterWindow;
         public int HitstopFrames => motor != null ? motor.CurrentHitstopFrames : 0;
+        public float IssenFlashRemaining { get; private set; }
+        public string LastCombatEvent { get; private set; } = "-";
+
+        public bool CanExecuteDeathblow
+        {
+            get
+            {
+                if (roninEnemy == null || !roninEnemy.IsPostureBroken || roninEnemy.IsDead)
+                {
+                    return false;
+                }
+                var flat = roninEnemy.transform.position - transform.position;
+                flat.y = 0f;
+                return flat.magnitude <= DeathblowRange;
+            }
+        }
 
         public void Configure(
             SamuraiMotor targetMotor,
@@ -46,7 +81,13 @@ namespace InkBlade.Combat
             MoveDataSO l2,
             MoveDataSO l3,
             MoveDataSO iaiCharge,
-            MoveDataSO iaiDraw)
+            MoveDataSO iaiDraw,
+            MoveDataSO goldenCounter = null,
+            MoveDataSO talismanDash = null,
+            MoveDataSO mikiriCounter = null,
+            MoveDataSO headStompCounter = null,
+            MoveDataSO deathblowIssen = null,
+            RoninEnemy ronin = null)
         {
             motor = targetMotor;
             inputReader = reader;
@@ -60,6 +101,12 @@ namespace InkBlade.Combat
             light3Move = l3;
             iaiChargeMove = iaiCharge;
             iaiDrawSlashMove = iaiDraw;
+            goldenCounterMove = goldenCounter;
+            talismanDashMove = talismanDash;
+            mikiriCounterMove = mikiriCounter;
+            headStompCounterMove = headStompCounter;
+            deathblowIssenMove = deathblowIssen;
+            roninEnemy = ronin;
         }
 
         public bool HasAllMoveAssets()
@@ -71,6 +118,16 @@ namespace InkBlade.Combat
                    iaiDrawSlashMove != null;
         }
 
+        public bool HasAllStage3MoveAssets()
+        {
+            return HasAllMoveAssets() &&
+                   goldenCounterMove != null &&
+                   talismanDashMove != null &&
+                   mikiriCounterMove != null &&
+                   headStompCounterMove != null &&
+                   deathblowIssenMove != null;
+        }
+
         private void Awake()
         {
             if (motor == null) motor = GetComponent<SamuraiMotor>();
@@ -80,20 +137,49 @@ namespace InkBlade.Combat
             if (bladeAnimator == null) bladeAnimator = GetComponent<WhiteboxBladeAnimator>();
             if (hitDetector == null) hitDetector = GetComponent<BladeHitDetector>();
             if (audioSynth == null) audioSynth = GetComponent<CombatAudioSynth>();
+            if (roninEnemy == null) roninEnemy = FindObjectOfType<RoninEnemy>();
 
-            _fsm = HasAllMoveAssets()
-                ? new CombatStateMachine(
+            _spawnPos = transform.position;
+            _spawnRot = transform.rotation;
+
+            roninEnemy?.BindFeedback(audioSynth, cameraRig);
+
+            if (HasAllStage3MoveAssets())
+            {
+                _fsm = new CombatStateMachine(
                     light1Move.ToSpec(),
                     light2Move.ToSpec(),
                     light3Move.ToSpec(),
                     iaiChargeMove.ToSpec(),
-                    iaiDrawSlashMove.ToSpec())
-                : CombatStateMachine.CreateDefault();
+                    iaiDrawSlashMove.ToSpec(),
+                    goldenCounterMove.ToSpec(),
+                    talismanDashMove.ToSpec(),
+                    mikiriCounterMove.ToSpec(),
+                    headStompCounterMove.ToSpec(),
+                    deathblowIssenMove.ToSpec());
+            }
+            else if (HasAllMoveAssets())
+            {
+                _fsm = new CombatStateMachine(
+                    light1Move.ToSpec(),
+                    light2Move.ToSpec(),
+                    light3Move.ToSpec(),
+                    iaiChargeMove.ToSpec(),
+                    iaiDrawSlashMove.ToSpec());
+            }
+            else
+            {
+                _fsm = CombatStateMachine.CreateDefault();
+            }
 
             _fsm.OnMoveStarted += HandleMoveStarted;
             _fsm.OnIaiChargeFull += HandleIaiChargeFull;
             _fsm.OnActiveWindowStarted += HandleActiveWindowStarted;
             _fsm.OnDashCancelRequested += HandleDashCancelRequested;
+            _fsm.OnDeflectWindowOpened += HandleDeflectWindowOpened;
+            _fsm.OnTalismanConsumedQi += HandleTalismanConsumedQi;
+            _fsm.OnIssenSheathClick += HandleIssenSheathClick;
+            _fsm.OnIssenDelayedBurst += HandleIssenDelayedBurst;
         }
 
         private void OnEnable()
@@ -121,52 +207,269 @@ namespace InkBlade.Combat
                 _fsm.OnIaiChargeFull -= HandleIaiChargeFull;
                 _fsm.OnActiveWindowStarted -= HandleActiveWindowStarted;
                 _fsm.OnDashCancelRequested -= HandleDashCancelRequested;
+                _fsm.OnDeflectWindowOpened -= HandleDeflectWindowOpened;
+                _fsm.OnTalismanConsumedQi -= HandleTalismanConsumedQi;
+                _fsm.OnIssenSheathClick -= HandleIssenSheathClick;
+                _fsm.OnIssenDelayedBurst -= HandleIssenDelayedBurst;
             }
         }
 
         private void Update()
         {
-            if (Keyboard.current != null && Keyboard.current.rKey.wasPressedThisFrame)
+            if (IssenFlashRemaining > 0f)
             {
-                SliceableBamboo.ResetAll();
+                IssenFlashRemaining = Mathf.Max(0f, IssenFlashRemaining - Time.unscaledDeltaTime);
             }
+
+            if (Keyboard.current != null)
+            {
+                if (Keyboard.current.rKey.wasPressedThisFrame)
+                {
+                    SliceableBamboo.ResetAll();
+                }
+
+                if (Keyboard.current.tKey.wasPressedThisFrame)
+                {
+                    ResetDuel();
+                }
+
+                if (Keyboard.current.pKey.wasPressedThisFrame && roninEnemy != null)
+                {
+                    roninEnemy.IsAiPaused = !roninEnemy.IsAiPaused;
+                    LastCombatEvent = roninEnemy.IsAiPaused ? "Ronin AI Paused" : "Ronin AI Resumed";
+                }
+            }
+
+            if (_playerVitals.IsDead)
+            {
+                _playerAutoResetTimer += Time.deltaTime;
+                if (_playerAutoResetTimer >= 2.5f)
+                {
+                    ResetDuel();
+                }
+            }
+
+            var inHitstop = motor != null && motor.CurrentHitstopFrames > 0;
+            roninEnemy?.SetHitstop(inHitstop);
 
             if (_fsm != null && bladeAnimator != null)
             {
                 var phaseTotal = GetCurrentPhaseTotalFrames();
+                var guarding = motor != null && motor.IsDeflectHeld && !_fsm.IsBusy && !_playerVitals.IsDead;
                 bladeAnimator.SetCombatPose(
                     _fsm.CurrentMove,
                     _fsm.CurrentPhase,
                     _fsm.PhaseFrame,
                     phaseTotal,
                     _fsm.CurrentMove == MoveId.Iai_Charge ? _fsm.IsIaiFullCharged : _fsm.ActiveMoveWasFullCharged,
-                    motor != null && motor.CurrentHitstopFrames > 0);
+                    inHitstop,
+                    guarding);
             }
         }
 
-        private void HandleCombatLogicTick(int currentFrame)
+        public void ResetDuel()
         {
-            _fsm.Tick(currentFrame, motor.InputBuffer, motor.IsAttackHeld);
+            _playerVitals.ResetToFull(1);
+            _playerAutoResetTimer = 0f;
+            _fsm?.ResetAll();
+            _lastProcessedEnemyHitId = -1;
+            IssenFlashRemaining = 0f;
+            LastCombatEvent = "Duel Reset";
+            motor?.ResetForDuel(_spawnPos, _spawnRot);
+            roninEnemy?.SetHitstop(false);
+            roninEnemy?.ResetForDuel();
+            SliceableBamboo.ResetAll();
+            hitDetector?.ResetSweep();
+        }
 
-            if (_fsm.IsBusy)
+        private void HandleCombatLogicTick(int currentFrame, bool allowPlayerAction)
+        {
+            _playerVitals.Tick(currentFrame, out _);
+            roninEnemy?.TickFromCombatClock(currentFrame, transform.position);
+
+            if (_playerVitals.IsDead)
             {
-                var speed = _fsm.GetCurrentForwardSpeed();
-                var velocity = _lockedAttackDirection * speed;
-                motor.SetCombatMotionOverride(true, velocity, _lockedAttackDirection);
+                _fsm.ForceIdle();
+                hitDetector?.ResetSweep();
+                motor.SetCombatMotionOverride(true, Vector3.zero, _lockedAttackDirection);
+                return;
+            }
 
-                if (_fsm.IsInActiveHitWindow)
+            if (allowPlayerAction)
+            {
+                TryInterceptPerilousCounter(currentFrame);
+
+                var canUseTalisman = _playerVitals.CurrentQi >= 1;
+                _fsm.Tick(currentFrame, motor.InputBuffer, motor.IsAttackHeld, CanExecuteDeathblow, canUseTalisman);
+
+                if (_fsm.IsBusy)
                 {
-                    hitDetector?.DetectHits(_fsm, motor, audioSynth, cameraRig, out _, out _);
+                    var speed = _fsm.GetCurrentForwardSpeed();
+                    var velocity = _lockedAttackDirection * speed;
+                    motor.SetCombatMotionOverride(true, velocity, _lockedAttackDirection);
+
+                    if (_fsm.IsInActiveHitWindow)
+                    {
+                        hitDetector?.DetectHits(_fsm, motor, audioSynth, cameraRig, out _, out _);
+                    }
+                    else
+                    {
+                        hitDetector?.ResetSweep();
+                    }
                 }
                 else
                 {
+                    motor.SetCombatMotionOverride(false, Vector3.zero, Vector3.zero);
                     hitDetector?.ResetSweep();
                 }
             }
             else
             {
+                _fsm.TickPassiveTimers();
                 motor.SetCombatMotionOverride(false, Vector3.zero, Vector3.zero);
                 hitDetector?.ResetSweep();
+            }
+
+            EvaluateIncomingRoninAttack();
+        }
+
+        private void TryInterceptPerilousCounter(int currentFrame)
+        {
+            if (roninEnemy == null || roninEnemy.IsDead || roninEnemy.IsPostureBroken || roninEnemy.IsFrozenForDeathblow)
+            {
+                return;
+            }
+
+            var rFsm = roninEnemy.StateMachine;
+            if (!rFsm.IsCounterablePerilousWindow)
+            {
+                return;
+            }
+
+            var flat = roninEnemy.transform.position - transform.position;
+            flat.y = 0f;
+            var dist = flat.magnitude;
+
+            var dashPressed = motor.InputBuffer.HasBuffered(CombatAction.Dash, currentFrame);
+            var jumpPressed = motor.InputBuffer.HasBuffered(CombatAction.Jump, currentFrame);
+            var isAirborne = motor.IsAirborne || transform.position.y > 0.25f;
+
+            var res = CombatResolver.ResolvePerilousCounter(
+                rFsm.CurrentAttackKind,
+                true,
+                dashPressed,
+                jumpPressed,
+                isAirborne,
+                dist);
+
+            if (res.Outcome == PerilousCounterOutcome.Mikiri)
+            {
+                motor.InputBuffer.TryConsume(CombatAction.Dash, currentFrame);
+                if (_fsm.TryTriggerMikiri())
+                {
+                    _lastProcessedEnemyHitId = rFsm.CurrentHitId;
+                    roninEnemy.ReceivePerilousCounter(res);
+                    _playerVitals.AddQi(res.PlayerQiGain);
+                    motor.TriggerHitstop(res.HitstopFrames);
+                    audioSynth?.PlayMikiriStomp();
+                    bladeAnimator?.TriggerDeflectSpark();
+                    cameraRig?.TriggerShake(0.11f, 0.14f);
+                    LastCombatEvent = "MIKIRI!";
+                }
+            }
+            else if (res.Outcome == PerilousCounterOutcome.HeadStomp)
+            {
+                motor.InputBuffer.TryConsume(CombatAction.Jump, currentFrame);
+                if (_fsm.TryTriggerHeadStomp())
+                {
+                    _lastProcessedEnemyHitId = rFsm.CurrentHitId;
+                    roninEnemy.ReceivePerilousCounter(res);
+                    motor.TriggerVerticalBounce(1.5f);
+                    _playerVitals.AddQi(res.PlayerQiGain);
+                    motor.TriggerHitstop(res.HitstopFrames);
+                    audioSynth?.PlayMikiriStomp();
+                    cameraRig?.TriggerShake(0.10f, 0.12f);
+                    LastCombatEvent = "HEAD STOMP!";
+                }
+            }
+        }
+
+        private void EvaluateIncomingRoninAttack()
+        {
+            if (roninEnemy == null || roninEnemy.IsDead || roninEnemy.IsFrozenForDeathblow)
+            {
+                return;
+            }
+
+            if (!roninEnemy.TryGetActiveAttackHit(out var hit) || hit.HitId == _lastProcessedEnemyHitId)
+            {
+                return;
+            }
+
+            var toPlayer = transform.position - roninEnemy.transform.position;
+            toPlayer.y = 0f;
+            var dist = toPlayer.magnitude;
+            if (dist > hit.Reach)
+            {
+                return;
+            }
+
+            var enemyForward = roninEnemy.transform.forward;
+            enemyForward.y = 0f;
+            if (dist > 0.35f && enemyForward.sqrMagnitude > 1e-4f)
+            {
+                var angle = Vector3.Angle(enemyForward.normalized, toPlayer.normalized);
+                if (angle > hit.HalfAngleDeg)
+                {
+                    return;
+                }
+            }
+
+            _lastProcessedEnemyHitId = hit.HitId;
+            var isAirborne = motor.IsAirborne || transform.position.y > 0.45f;
+            var isInvulnerable = _fsm.IsInvulnerable || (motor != null && motor.IsDashInvulnerable);
+            var res = CombatResolver.ResolveIncomingEnemyHit(
+                hit.AttackKind,
+                hit.HpDamage,
+                hit.PostureDamage,
+                _fsm.IsInPerfectDeflectWindow,
+                motor.IsDeflectHeld,
+                isAirborne,
+                isInvulnerable);
+
+            switch (res.Outcome)
+            {
+                case DefenseOutcome.PerfectDeflect:
+                    _fsm.NotifyDeflectSuccess();
+                    roninEnemy.ReceiveDeflectResult(res);
+                    _playerVitals.AddQi(res.PlayerQiGain);
+                    motor.TriggerHitstop(res.HitstopFrames);
+                    audioSynth?.PlayDeflectClang();
+                    bladeAnimator?.TriggerDeflectSpark();
+                    cameraRig?.TriggerShake(0.08f, 0.10f);
+                    LastCombatEvent = "DEFLECT!";
+                    break;
+                case DefenseOutcome.GuardBlock:
+                    _playerVitals.AddInternalInjury(res.PlayerInternalInjury);
+                    var guardBroken = _playerVitals.AddPostureDamage(res.PlayerPostureDamage);
+                    if (guardBroken) _fsm.ApplyPlayerStagger(24);
+                    motor.TriggerHitstop(res.HitstopFrames);
+                    audioSynth?.PlayBlockThud();
+                    cameraRig?.TriggerShake(0.05f, 0.08f);
+                    LastCombatEvent = guardBroken ? "GUARD BROKEN" : "BLOCK";
+                    break;
+                case DefenseOutcome.PlayerHit:
+                    _playerVitals.AddHpDamage(res.PlayerHpDamage);
+                    _playerVitals.AddPostureDamage(res.PlayerPostureDamage);
+                    _fsm.ApplyPlayerStagger(res.PlayerStaggerFrames);
+                    motor.TriggerHitstop(res.HitstopFrames);
+                    audioSynth?.PlayDummyHit(true);
+                    cameraRig?.TriggerShake(0.11f, 0.14f);
+                    LastCombatEvent = _playerVitals.IsDead ? "DEFEATED" : "HIT";
+                    break;
+                case DefenseOutcome.AvoidedByJump:
+                    LastCombatEvent = "JUMPED SWEEP";
+                    break;
             }
         }
 
@@ -183,6 +486,18 @@ namespace InkBlade.Combat
                 audioSynth?.PlayIaiChua(isFullCharged);
                 cameraRig?.TriggerShake(isFullCharged ? 0.12f : 0.06f, isFullCharged ? 0.16f : 0.10f);
             }
+            else if (move == MoveId.Deathblow_Issen && roninEnemy != null)
+            {
+                roninEnemy.BeginDeathblowFreeze();
+                IssenFlashRemaining = 0.20f;
+                audioSynth?.PlayIaiChua(true);
+                cameraRig?.TriggerShake(0.14f, 0.18f);
+                LastCombatEvent = "ISSEN!";
+            }
+            else if (move == MoveId.Talisman_Dash)
+            {
+                LastCombatEvent = "TALISMAN DASH";
+            }
         }
 
         private void HandleIaiChargeFull()
@@ -194,10 +509,11 @@ namespace InkBlade.Combat
 
         private void HandleActiveWindowStarted(MoveId move, bool isFullCharged)
         {
-            if (move == MoveId.Light_1 || move == MoveId.Light_2 || move == MoveId.Light_3)
+            if (move == MoveId.Light_1 || move == MoveId.Light_2 || move == MoveId.Light_3 || move == MoveId.Golden_Counter)
             {
                 audioSynth?.PlayLightSwing();
-                cameraRig?.TriggerShake(move == MoveId.Light_3 ? 0.06f : 0.035f, 0.08f);
+                var shake = move == MoveId.Golden_Counter ? 0.08f : (move == MoveId.Light_3 ? 0.06f : 0.035f);
+                cameraRig?.TriggerShake(shake, 0.08f);
             }
         }
 
@@ -205,6 +521,30 @@ namespace InkBlade.Combat
         {
             hitDetector?.ResetSweep();
             motor?.ForceStartDashFromCancel();
+        }
+
+        private void HandleDeflectWindowOpened()
+        {
+            LastCombatEvent = "PARRY STANCE";
+        }
+
+        private void HandleTalismanConsumedQi()
+        {
+            _playerVitals.TryConsumeQi(1);
+        }
+
+        private void HandleIssenSheathClick()
+        {
+            audioSynth?.PlayIssenSheathClick();
+            bladeAnimator?.TriggerIaiFullFlash();
+        }
+
+        private void HandleIssenDelayedBurst()
+        {
+            roninEnemy?.TriggerDeathblowBurst();
+            audioSynth?.PlayIssenBurst();
+            cameraRig?.TriggerShake(0.18f, 0.24f);
+            LastCombatEvent = "DEATHBLOW!";
         }
 
         private Vector3 ResolveAttackFacingDirection()
@@ -216,6 +556,16 @@ namespace InkBlade.Combat
                 if (toTarget.sqrMagnitude > 1e-4f)
                 {
                     return toTarget.normalized;
+                }
+            }
+
+            if (CanExecuteDeathblow && roninEnemy != null)
+            {
+                var toRonin = roninEnemy.transform.position - transform.position;
+                toRonin.y = 0f;
+                if (toRonin.sqrMagnitude > 1e-4f)
+                {
+                    return toRonin.normalized;
                 }
             }
 
