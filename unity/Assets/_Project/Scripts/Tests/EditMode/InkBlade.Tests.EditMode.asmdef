@@ -1,0 +1,21 @@
+{
+    "name": "InkBlade.Tests.EditMode",
+    "rootNamespace": "InkBlade.Tests.EditMode",
+    "references": [
+        "InkBlade.Runtime"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": false,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false,
+    "optionalUnityReferences": [
+        "TestAssemblies"
+    ]
+}
