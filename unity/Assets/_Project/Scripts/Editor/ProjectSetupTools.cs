@@ -29,7 +29,7 @@ namespace InkBlade.Editor
 
                 BindRenderPipeline(urpAsset);
                 PlayerSettings.colorSpace = ColorSpace.Linear;
-                CreateOrUpdateDojoScene();
+                CreateOrUpdateDojoScene(false);
 
                 AssetDatabase.SaveAssets();
                 AssetDatabase.Refresh();
@@ -135,13 +135,20 @@ namespace InkBlade.Editor
             }
         }
 
-        private static void CreateOrUpdateDojoScene()
+        public static void CreateOrUpdateDojoScene(bool forceOverwrite = false)
         {
+            if (!forceOverwrite && AssetDatabase.LoadAssetAtPath<SceneAsset>(TestScenePath) != null)
+            {
+                Debug.Log($"[ProjectSetupTools] Scene already exists at '{TestScenePath}' - skipping overwrite.");
+                EnsureSceneInBuildSettings();
+                return;
+            }
+
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
             var cameraGo = new GameObject("Main Camera");
             cameraGo.tag = "MainCamera";
-            var cam = cameraGo.AddComponent<Camera>();
+            var cam = cameraGo.AddComponent<UnityEngine.Camera>();
             cam.clearFlags = CameraClearFlags.SolidColor;
             cam.backgroundColor = new Color(0.93f, 0.91f, 0.86f, 1f);
             cameraGo.AddComponent<AudioListener>();
@@ -164,10 +171,29 @@ namespace InkBlade.Editor
                 throw new IOException("Failed to save scene at " + TestScenePath);
             }
 
-            EditorBuildSettings.scenes = new[]
+            EnsureSceneInBuildSettings();
+        }
+
+        private static void EnsureSceneInBuildSettings()
+        {
+            var existing = EditorBuildSettings.scenes;
+            foreach (var entry in existing)
             {
-                new EditorBuildSettingsScene(TestScenePath, true)
-            };
+                if (entry.path == TestScenePath)
+                {
+                    if (!entry.enabled)
+                    {
+                        entry.enabled = true;
+                        EditorBuildSettings.scenes = existing;
+                    }
+                    return;
+                }
+            }
+
+            var updated = new EditorBuildSettingsScene[existing.Length + 1];
+            updated[0] = new EditorBuildSettingsScene(TestScenePath, true);
+            Array.Copy(existing, 0, updated, 1, existing.Length);
+            EditorBuildSettings.scenes = updated;
         }
     }
 }

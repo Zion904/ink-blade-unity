@@ -1,6 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Cinemachine;
+using InkBlade.Camera;
+using InkBlade.Character;
+using InkBlade.Input;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -154,6 +158,130 @@ namespace InkBlade.Editor
             if (failures.Count == before)
             {
                 Debug.Log($"[BuildValidator] PASS: Scene '{TestScenePath}' exists, enabled in Build Settings, 0 missing scripts.");
+            }
+
+            CheckStage1Contracts(failures);
+        }
+
+        private static void CheckStage1Contracts(List<string> failures)
+        {
+            var before = failures.Count;
+
+            if (UnityEngine.Object.FindObjectOfType<SamuraiMotor>() == null)
+                failures.Add("Stage 1 contract failed: SamuraiMotor missing in scene.");
+            if (UnityEngine.Object.FindObjectOfType<PlayerInputReader>() == null)
+                failures.Add("Stage 1 contract failed: PlayerInputReader missing in scene.");
+            if (UnityEngine.Object.FindObjectOfType<LockOnController>() == null)
+                failures.Add("Stage 1 contract failed: LockOnController missing in scene.");
+            if (UnityEngine.Object.FindObjectOfType<OverShoulderCameraRig>() == null)
+                failures.Add("Stage 1 contract failed: OverShoulderCameraRig missing in scene.");
+
+            var brain = UnityEngine.Object.FindObjectOfType<CinemachineBrain>();
+            if (brain == null)
+                failures.Add("Stage 1 contract failed: CinemachineBrain missing in scene.");
+            else if (brain.m_UpdateMethod != CinemachineBrain.UpdateMethod.LateUpdate)
+                failures.Add($"Stage 1 contract failed: CinemachineBrain.m_UpdateMethod is {brain.m_UpdateMethod}, expected LateUpdate.");
+
+            var sockets = UnityEngine.Object.FindObjectOfType<CharacterSockets>();
+            if (sockets == null)
+            {
+                failures.Add("Stage 1 contract failed: CharacterSockets missing in scene.");
+            }
+            else if (!sockets.ValidateSockets(out var socketError))
+            {
+                failures.Add($"Stage 1 contract failed: {socketError}");
+            }
+
+            var targets = UnityEngine.Object.FindObjectsOfType<LockOnTarget>();
+            var validTargetCount = targets.Count(t => t != null && t.LockAnchor != null && t.IsTargetable);
+            if (validTargetCount < 2)
+            {
+                failures.Add($"Stage 1 contract failed: expected at least 2 valid LockOnTarget objects, found {validTargetCount}.");
+            }
+
+            if (failures.Count == before)
+            {
+                Debug.Log($"[BuildValidator] PASS: Stage 1 scene contracts verified (6 sockets, CinemachineBrain=LateUpdate, LockOnTargets={validTargetCount}).");
+            }
+
+            Physics.SyncTransforms();
+
+            var groundBefore = failures.Count;
+            var groundGo = GameObject.Find("OuterRing_Ground");
+            if (groundGo == null)
+            {
+                failures.Add("Stage 1 hotfix failed: 'OuterRing_Ground' GameObject not found.");
+            }
+            else
+            {
+                if (groundGo.GetComponent<CapsuleCollider>() != null)
+                {
+                    failures.Add("Stage 1 hotfix failed: 'OuterRing_Ground' must not have a CapsuleCollider.");
+                }
+
+                var meshCol = groundGo.GetComponent<MeshCollider>();
+                var boxCol = groundGo.GetComponent<BoxCollider>();
+                Collider groundCol = (Collider)meshCol ?? boxCol;
+                if (groundCol == null)
+                {
+                    failures.Add("Stage 1 hotfix failed: 'OuterRing_Ground' missing MeshCollider or BoxCollider.");
+                }
+                else
+                {
+                    if (groundCol.isTrigger)
+                    {
+                        failures.Add("Stage 1 hotfix failed: 'OuterRing_Ground' collider must not be a trigger.");
+                    }
+
+                    if (groundCol.bounds.size.x <= 1f)
+                    {
+                        failures.Add($"Stage 1 hotfix failed: 'OuterRing_Ground' collider bounds.size.x is invalid ({groundCol.bounds.size.x:F4}).");
+                    }
+
+                    var maxY = groundCol.bounds.max.y;
+                    if (Mathf.Abs(maxY) > 0.02f)
+                    {
+                        failures.Add($"Stage 1 hotfix failed: 'OuterRing_Ground' bounds.max.y is {maxY:F4}, expected ~0.0 (+/-0.02).");
+                    }
+
+                    if (failures.Count == groundBefore)
+                    {
+                        Debug.Log($"[BuildValidator] PASS: OuterRing_Ground flat collider verified (type={groundCol.GetType().Name}, bounds.max.y={maxY:F4}, bounds.size={groundCol.bounds.size}).");
+                    }
+                }
+            }
+
+            var vcamBefore = failures.Count;
+            var vcams = UnityEngine.Object.FindObjectsOfType<CinemachineVirtualCamera>(true);
+            var followVcamCount = 0;
+            foreach (var vcam in vcams)
+            {
+                var follow = vcam.GetCinemachineComponent<Cinemachine3rdPersonFollow>();
+                if (follow == null)
+                {
+                    continue;
+                }
+
+                followVcamCount++;
+                if (follow.CameraCollisionFilter.value != 0)
+                {
+                    failures.Add($"Stage 1 hotfix failed: VCam '{vcam.name}' CameraCollisionFilter is {follow.CameraCollisionFilter.value}, expected 0.");
+                }
+
+                if (vcam.GetComponent<CinemachineCollider>() == null)
+                {
+                    failures.Add($"Stage 1 hotfix failed: VCam '{vcam.name}' missing CinemachineCollider.");
+                }
+            }
+
+            if (followVcamCount < 2)
+            {
+                failures.Add($"Stage 1 hotfix failed: expected at least 2 Cinemachine3rdPersonFollow VCams, found {followVcamCount}.");
+            }
+
+            if (failures.Count == vcamBefore)
+            {
+                Debug.Log($"[BuildValidator] PASS: Single-pipeline camera collision verified (VCams={followVcamCount}, FollowFilter=0, CinemachineCollider present).");
             }
         }
 

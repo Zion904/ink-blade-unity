@@ -18,17 +18,16 @@ function Resolve-Unity2022Exe {
         $hubV2 = Join-Path $env:APPDATA "UnityHub\editors-v2.json"
         if (Test-Path $hubV2) {
             try {
-                $json = Get-Content -Path $hubV2 -Raw -Encoding UTF8 | ConvertFrom-Json
-                foreach ($entry in $json.data) {
-                    if ($entry.version -eq $targetVersion -and $entry.location) {
-                        foreach ($loc in $entry.location) {
-                            $candidates.Add([string]$loc)
-                        }
-                    }
+                $raw = Get-Content -Path $hubV2 -Raw -Encoding UTF8
+                $pattern = '"version"\s*:\s*"' + [regex]::Escape($targetVersion) + '".*?"location"\s*:\s*\["([^"]+)"'
+                $match = [regex]::Match($raw, $pattern, [System.Text.RegularExpressions.RegexOptions]::Singleline)
+                if ($match.Success) {
+                    $unescaped = $match.Groups[1].Value -replace '\\\\', '\'
+                    $candidates.Add($unescaped)
                 }
             }
             catch {
-                Write-Warning "Failed to parse $hubV2 : $_"
+                Write-Warning "Failed to read $hubV2 : $_"
             }
         }
 
@@ -90,7 +89,7 @@ function Invoke-UnityBatch {
         [string[]]$Arguments
     )
 
-    $proc = Start-Process -FilePath $ExePath -ArgumentList $Arguments -Wait -PassThru -NoNewWindow
+    $proc = Start-Process -FilePath $ExePath -ArgumentList $Arguments -Wait -PassThru
     return [int]$proc.ExitCode
 }
 
@@ -190,7 +189,7 @@ else {
     }
 }
 
-$allOk = ($validatorExit -eq 0) -and ($testExit -eq 0) -and (Test-Path $resultsXml) -and ($passed -ge 2) -and ($failed -eq 0)
+$allOk = ($validatorExit -eq 0) -and ($testExit -eq 0) -and (Test-Path $resultsXml) -and ($total -ge 8) -and ($passed -eq $total) -and ($failed -eq 0)
 Write-Output ""
 if ($allOk) {
     Write-Output "CHECK_UNITY: PASS"

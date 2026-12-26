@@ -3,6 +3,7 @@
     "rootNamespace": "InkBlade.Editor",
     "references": [
         "InkBlade.Runtime",
+        "Cinemachine",
         "Unity.RenderPipelines.Universal.Runtime",
         "Unity.RenderPipelines.Universal.Editor",
         "Unity.RenderPipelines.Core.Runtime"
