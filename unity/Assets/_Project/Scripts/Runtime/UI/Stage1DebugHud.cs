@@ -1,5 +1,7 @@
+using InkBlade.Arena;
 using InkBlade.Camera;
 using InkBlade.Character;
+using InkBlade.Combat;
 using InkBlade.Input;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -12,15 +14,21 @@ namespace InkBlade.UI
         [SerializeField] private SamuraiMotor motor;
         [SerializeField] private PlayerInputReader inputReader;
         [SerializeField] private LockOnController lockOnController;
+        [SerializeField] private SamuraiCombatController combatController;
 
         private float _smoothedDelta = 1f / 60f;
         private GUIStyle _boxStyle;
 
-        public void Configure(SamuraiMotor targetMotor, PlayerInputReader reader, LockOnController lockCtrl)
+        public void Configure(
+            SamuraiMotor targetMotor,
+            PlayerInputReader reader,
+            LockOnController lockCtrl,
+            SamuraiCombatController combatCtrl = null)
         {
             motor = targetMotor;
             inputReader = reader;
             lockOnController = lockCtrl;
+            combatController = combatCtrl;
         }
 
         private void Update()
@@ -60,14 +68,24 @@ namespace InkBlade.UI
             var lastAction = motor != null ? motor.LastAction : "None";
             var cursor = inputReader != null && inputReader.IsCursorLocked ? "Locked (Esc free)" : "Free (LMB lock)";
 
-            var text =
-                $"InkBlade Stage 1 [F1 Toggle]\n" +
-                $"FPS: {fps:0.0} | 60Hz Frame: {frame}\n" +
-                $"Device: {device} | Cursor: {cursor}\n" +
-                $"Lock-On: {lockedName}\n" +
-                $"State: {state} | Last Action: {lastAction}";
+            var moveName = combatController != null ? combatController.CurrentMoveName : "None";
+            var phaseName = combatController != null ? combatController.CurrentPhaseName : "None";
+            var chargeText = combatController != null && combatController.CurrentMoveName == "Iai_Charge"
+                ? $"{combatController.ChargeFrames}F{(combatController.IsIaiFullCharged ? " [FULL!]" : "")}"
+                : "-";
+            var hitstop = combatController != null ? combatController.HitstopFrames : 0;
+            var bambooSliced = SliceableBamboo.SlicedCount;
+            var bambooTotal = SliceableBamboo.AllBamboos.Count;
 
-            GUI.Box(new Rect(14, 14, 340, 108), text, _boxStyle);
+            var text =
+                $"InkBlade Stage 2 [F1 Toggle | R Reset Bamboo]\n" +
+                $"FPS: {fps:0.0} | 60Hz Frame: {frame} | Hitstop: {hitstop}F\n" +
+                $"Device: {device} | Cursor: {cursor}\n" +
+                $"Lock-On: {lockedName} | State: {state}\n" +
+                $"Move: {moveName} ({phaseName}) | Charge: {chargeText}\n" +
+                $"Bamboo Sliced: {bambooSliced}/{bambooTotal} | Last: {lastAction}";
+
+            GUI.Box(new Rect(14, 14, 370, 126), text, _boxStyle);
         }
     }
 }

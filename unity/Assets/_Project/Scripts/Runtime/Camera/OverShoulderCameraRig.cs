@@ -32,6 +32,24 @@ namespace InkBlade.Camera
         private float _yaw;
         private float _pitch = 12f;
         private bool _wasLocked;
+        private float _shakeAmplitude;
+        private float _shakeDuration;
+        private float _shakeRemaining;
+
+        public void TriggerShake(float amplitude, float duration)
+        {
+            if (duration <= 0f || amplitude <= 0f)
+            {
+                return;
+            }
+
+            if (amplitude >= _shakeAmplitude || _shakeRemaining <= 0f)
+            {
+                _shakeAmplitude = amplitude;
+                _shakeDuration = duration;
+                _shakeRemaining = duration;
+            }
+        }
 
         public void Configure(
             Transform anchor,
@@ -87,6 +105,26 @@ namespace InkBlade.Camera
             {
                 UpdateFreePivot();
             }
+
+            ApplyShakeOffset();
+        }
+
+        private void ApplyShakeOffset()
+        {
+            if (_shakeRemaining <= 0f)
+            {
+                return;
+            }
+
+            _shakeRemaining = Mathf.Max(0f, _shakeRemaining - Time.unscaledDeltaTime);
+            var norm = _shakeDuration > 1e-4f ? _shakeRemaining / _shakeDuration : 0f;
+            var decay = norm * norm * _shakeAmplitude;
+            var t = Time.unscaledTime * 55f;
+            var localOffset = new Vector3(
+                Mathf.Sin(t * 1.13f) * decay,
+                Mathf.Cos(t * 1.71f) * decay * 0.7f,
+                0f);
+            cameraPivot.position += cameraPivot.rotation * localOffset;
         }
 
         private void ApplyPriorities(bool isLocked)

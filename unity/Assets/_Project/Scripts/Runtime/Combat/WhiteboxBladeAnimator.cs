@@ -1,0 +1,384 @@
+using InkBlade.Character;
+using UnityEngine;
+
+namespace InkBlade.Combat
+{
+    public sealed class WhiteboxBladeAnimator : MonoBehaviour
+    {
+        private const float FlashDuration = 0.24f;
+        private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
+        private static readonly int ColorId = Shader.PropertyToID("_Color");
+
+        [SerializeField] private CharacterSockets sockets;
+        [SerializeField] private Transform visualRoot;
+        [SerializeField] private TrailRenderer bladeTrail;
+        [SerializeField] private Transform crossFlashRoot;
+
+        private Vector3 _restVisualPos;
+        private Quaternion _restVisualRot;
+        private Vector3 _restWeaponPos;
+        private Quaternion _restWeaponRot;
+        private Vector3 _restSheathPos;
+        private Quaternion _restSheathRot;
+        private float _flashElapsed = -1f;
+        private Renderer[] _flashRenderers;
+        private MaterialPropertyBlock _flashBlock;
+
+        private MoveId _move;
+        private MovePhase _phase;
+        private int _phaseFrame;
+        private int _phaseTotal = 1;
+        private bool _isFullCharged;
+        private bool _isHitstop;
+
+        public void Configure(
+            CharacterSockets characterSockets,
+            Transform visual,
+            TrailRenderer trail,
+            Transform flashRoot)
+        {
+            sockets = characterSockets;
+            visualRoot = visual;
+            bladeTrail = trail;
+            crossFlashRoot = flashRoot;
+        }
+
+        private void Awake()
+        {
+            if (sockets == null) sockets = GetComponent<CharacterSockets>();
+            if (visualRoot == null) visualRoot = transform.Find("Visual");
+
+            if (visualRoot != null)
+            {
+                _restVisualPos = visualRoot.localPosition;
+                _restVisualRot = visualRoot.localRotation;
+            }
+
+            if (sockets != null && sockets.HandRWeapon != null)
+            {
+                _restWeaponPos = sockets.HandRWeapon.localPosition;
+                _restWeaponRot = sockets.HandRWeapon.localRotation;
+            }
+
+            if (sockets != null && sockets.HipLSheath != null)
+            {
+                _restSheathPos = sockets.HipLSheath.localPosition;
+                _restSheathRot = sockets.HipLSheath.localRotation;
+            }
+            else
+            {
+                _restSheathPos = new Vector3(-0.24f, 0.92f, 0.05f);
+                _restSheathRot = Quaternion.Euler(-18f, 0f, 0f);
+            }
+
+            _flashBlock = new MaterialPropertyBlock();
+            if (crossFlashRoot != null)
+            {
+                _flashRenderers = crossFlashRoot.GetComponentsInChildren<Renderer>(true);
+                crossFlashRoot.gameObject.SetActive(false);
+            }
+
+            if (bladeTrail != null)
+            {
+                bladeTrail.emitting = false;
+            }
+        }
+
+        public void SetCombatPose(MoveId move, MovePhase phase, int phaseFrame, int phaseTotal, bool isFullCharged, bool isHitstop)
+        {
+            _move = move;
+            _phase = phase;
+            _phaseFrame = phaseFrame;
+            _phaseTotal = phaseTotal > 0 ? phaseTotal : 1;
+            _isFullCharged = isFullCharged;
+            _isHitstop = isHitstop;
+        }
+
+        public void TriggerIaiFullFlash()
+        {
+            _flashElapsed = 0f;
+            if (crossFlashRoot != null)
+            {
+                crossFlashRoot.gameObject.SetActive(true);
+            }
+        }
+
+        private void LateUpdate()
+        {
+            UpdateCrossFlash(Time.unscaledDeltaTime);
+
+            if (_isHitstop)
+            {
+                return;
+            }
+
+            var dt = Time.deltaTime;
+            var targetVisPos = _restVisualPos;
+            var targetVisRot = _restVisualRot;
+            var targetWepPos = _restWeaponPos;
+            var targetWepRot = _restWeaponRot;
+            var targetSheathPos = _restSheathPos;
+            var trailActive = false;
+            var sharpness = 18f;
+            var t = Mathf.Clamp01((float)_phaseFrame / _phaseTotal);
+            var sheathMouthOffset = (_restSheathRot * Vector3.forward) * 0.12f;
+            var sheathedWeaponRot = _restSheathRot * Quaternion.Euler(0f, 180f, 0f);
+
+            switch (_move)
+            {
+                case MoveId.Light_1:
+                    EvaluateLight1(t, ref targetVisPos, ref targetVisRot, ref targetWepPos, ref targetWepRot, out trailActive);
+                    sharpness = 26f;
+                    break;
+                case MoveId.Light_2:
+                    EvaluateLight2(t, ref targetVisPos, ref targetVisRot, ref targetWepPos, ref targetWepRot, out trailActive);
+                    sharpness = 26f;
+                    break;
+                case MoveId.Light_3:
+                    EvaluateLight3(t, ref targetVisPos, ref targetVisRot, ref targetWepPos, ref targetWepRot, out trailActive);
+                    sharpness = 24f;
+                    break;
+                case MoveId.Iai_Charge:
+                    // Low crouched horse stance; sheath drops with waist and blade enters sheath reversed (180 deg).
+                    targetSheathPos = _restSheathPos + new Vector3(0f, -0.24f, 0.04f);
+                    targetVisPos = _restVisualPos + new Vector3(0f, -0.26f, 0.04f);
+                    targetVisRot = _restVisualRot * Quaternion.Euler(14f, -18f, 0f);
+                    targetWepPos = targetSheathPos + sheathMouthOffset;
+                    targetWepRot = sheathedWeaponRot;
+                    sharpness = 16f;
+                    break;
+                case MoveId.Iai_DrawSlash:
+                    EvaluateIaiDraw(t, ref targetVisPos, ref targetVisRot, ref targetWepPos, ref targetWepRot, ref targetSheathPos, sheathMouthOffset, sheathedWeaponRot, out trailActive, out sharpness);
+                    break;
+            }
+
+            var blend = 1f - Mathf.Exp(-sharpness * dt);
+            if (visualRoot != null)
+            {
+                visualRoot.localPosition = Vector3.Lerp(visualRoot.localPosition, targetVisPos, blend);
+                visualRoot.localRotation = Quaternion.Slerp(visualRoot.localRotation, targetVisRot, blend);
+            }
+
+            if (sockets != null && sockets.HipLSheath != null)
+            {
+                sockets.HipLSheath.localPosition = Vector3.Lerp(sockets.HipLSheath.localPosition, targetSheathPos, blend);
+            }
+
+            if (sockets != null && sockets.HandRWeapon != null)
+            {
+                sockets.HandRWeapon.localPosition = Vector3.Lerp(sockets.HandRWeapon.localPosition, targetWepPos, blend);
+                sockets.HandRWeapon.localRotation = Quaternion.Slerp(sockets.HandRWeapon.localRotation, targetWepRot, blend);
+            }
+
+            UpdateTrail(trailActive);
+        }
+
+        private void EvaluateLight1(float t, ref Vector3 visPos, ref Quaternion visRot, ref Vector3 wepPos, ref Quaternion wepRot, out bool trail)
+        {
+            trail = false;
+            if (_phase == MovePhase.Startup)
+            {
+                visRot = _restVisualRot * Quaternion.Euler(4f, -14f, 0f);
+                wepPos = _restWeaponPos + new Vector3(0.14f, 0.24f, -0.10f);
+                wepRot = Quaternion.Euler(-22f, -55f, 25f);
+            }
+            else if (_phase == MovePhase.Active)
+            {
+                trail = true;
+                visPos = _restVisualPos + new Vector3(0f, -0.04f, 0.12f);
+                visRot = _restVisualRot * Quaternion.Euler(8f, 16f, 0f);
+                var yaw = Mathf.Lerp(-55f, 65f, t);
+                wepPos = _restWeaponPos + new Vector3(Mathf.Lerp(0.12f, -0.16f, t), 0.10f, 0.18f);
+                wepRot = Quaternion.Euler(14f, yaw, 25f);
+            }
+            else
+            {
+                visPos = _restVisualPos + new Vector3(0f, -0.02f, Mathf.Lerp(0.10f, 0f, t));
+                visRot = _restVisualRot * Quaternion.Euler(Mathf.Lerp(8f, 0f, t), Mathf.Lerp(16f, 0f, t), 0f);
+                wepPos = Vector3.Lerp(_restWeaponPos + new Vector3(-0.16f, 0.08f, 0.16f), _restWeaponPos, t);
+                wepRot = Quaternion.Slerp(Quaternion.Euler(14f, 65f, 25f), _restWeaponRot, t);
+            }
+        }
+
+        private void EvaluateLight2(float t, ref Vector3 visPos, ref Quaternion visRot, ref Vector3 wepPos, ref Quaternion wepRot, out bool trail)
+        {
+            trail = false;
+            if (_phase == MovePhase.Startup)
+            {
+                visRot = _restVisualRot * Quaternion.Euler(4f, 16f, 0f);
+                wepPos = _restWeaponPos + new Vector3(-0.18f, -0.08f, -0.06f);
+                wepRot = Quaternion.Euler(18f, 65f, -20f);
+            }
+            else if (_phase == MovePhase.Active)
+            {
+                trail = true;
+                visPos = _restVisualPos + new Vector3(0f, -0.03f, 0.14f);
+                visRot = _restVisualRot * Quaternion.Euler(6f, -18f, 0f);
+                var yaw = Mathf.Lerp(65f, -60f, t);
+                wepPos = _restWeaponPos + new Vector3(Mathf.Lerp(-0.18f, 0.16f, t), Mathf.Lerp(-0.04f, 0.22f, t), 0.18f);
+                wepRot = Quaternion.Euler(-16f, yaw, -20f);
+            }
+            else
+            {
+                visPos = _restVisualPos + new Vector3(0f, -0.02f, Mathf.Lerp(0.12f, 0f, t));
+                visRot = _restVisualRot * Quaternion.Euler(Mathf.Lerp(6f, 0f, t), Mathf.Lerp(-18f, 0f, t), 0f);
+                wepPos = Vector3.Lerp(_restWeaponPos + new Vector3(0.16f, 0.20f, 0.14f), _restWeaponPos, t);
+                wepRot = Quaternion.Slerp(Quaternion.Euler(-16f, -60f, -20f), _restWeaponRot, t);
+            }
+        }
+
+        private void EvaluateLight3(float t, ref Vector3 visPos, ref Quaternion visRot, ref Vector3 wepPos, ref Quaternion wepRot, out bool trail)
+        {
+            trail = false;
+            if (_phase == MovePhase.Startup)
+            {
+                visPos = _restVisualPos + new Vector3(0f, 0.04f, -0.06f);
+                visRot = _restVisualRot * Quaternion.Euler(-8f, 0f, 0f);
+                wepPos = _restWeaponPos + new Vector3(-0.06f, 0.48f, -0.08f);
+                wepRot = Quaternion.Euler(-78f, 0f, 0f);
+            }
+            else if (_phase == MovePhase.Active)
+            {
+                trail = true;
+                visPos = _restVisualPos + new Vector3(0f, -0.10f, 0.20f);
+                visRot = _restVisualRot * Quaternion.Euler(14f, 0f, 0f);
+                var pitch = Mathf.Lerp(-78f, 36f, t);
+                wepPos = _restWeaponPos + new Vector3(-0.04f, Mathf.Lerp(0.45f, -0.08f, t), 0.24f);
+                wepRot = Quaternion.Euler(pitch, 0f, 0f);
+            }
+            else
+            {
+                visPos = Vector3.Lerp(_restVisualPos + new Vector3(0f, -0.10f, 0.18f), _restVisualPos, t);
+                visRot = Quaternion.Slerp(_restVisualRot * Quaternion.Euler(14f, 0f, 0f), _restVisualRot, t);
+                wepPos = Vector3.Lerp(_restWeaponPos + new Vector3(-0.04f, -0.08f, 0.22f), _restWeaponPos, t);
+                wepRot = Quaternion.Slerp(Quaternion.Euler(36f, 0f, 0f), _restWeaponRot, t);
+            }
+        }
+
+        private void EvaluateIaiDraw(
+            float t,
+            ref Vector3 visPos,
+            ref Quaternion visRot,
+            ref Vector3 wepPos,
+            ref Quaternion wepRot,
+            ref Vector3 sheathPos,
+            Vector3 sheathMouthOffset,
+            Quaternion sheathedWeaponRot,
+            out bool trail,
+            out float sharpness)
+        {
+            trail = false;
+            var activeSheathPos = _restSheathPos + new Vector3(0f, -0.18f, 0.16f);
+            if (_phase == MovePhase.Startup)
+            {
+                sheathPos = _restSheathPos + new Vector3(0f, -0.27f, 0.06f);
+                visPos = _restVisualPos + new Vector3(0f, -0.30f, 0.06f);
+                visRot = _restVisualRot * Quaternion.Euler(18f, -24f, 0f);
+                wepPos = sheathPos + sheathMouthOffset;
+                wepRot = sheathedWeaponRot;
+                sharpness = 30f;
+            }
+            else if (_phase == MovePhase.Active)
+            {
+                trail = true;
+                sheathPos = activeSheathPos;
+                visPos = _restVisualPos + new Vector3(0f, -0.20f, 0.24f);
+                visRot = _restVisualRot * Quaternion.Euler(12f, Mathf.Lerp(-24f, 34f, t), 0f);
+                var yaw = Mathf.Lerp(-105f, 85f, t);
+                wepPos = Vector3.Lerp(activeSheathPos + sheathMouthOffset, _restWeaponPos + new Vector3(0.18f, 0.02f, 0.16f), t);
+                wepRot = Quaternion.Euler(4f, yaw, 0f);
+                sharpness = 55f;
+            }
+            else
+            {
+                // Hold crisp zanshin follow-through for the first half of recovery, then return.
+                var returnT = Mathf.Clamp01((t - 0.45f) / 0.55f);
+                sheathPos = Vector3.Lerp(activeSheathPos, _restSheathPos, returnT);
+                visPos = Vector3.Lerp(_restVisualPos + new Vector3(0f, -0.20f, 0.20f), _restVisualPos, returnT);
+                visRot = Quaternion.Slerp(_restVisualRot * Quaternion.Euler(12f, 34f, 0f), _restVisualRot, returnT);
+                wepPos = Vector3.Lerp(_restWeaponPos + new Vector3(0.18f, 0.02f, 0.16f), _restWeaponPos, returnT);
+                wepRot = Quaternion.Slerp(Quaternion.Euler(4f, 85f, 0f), _restWeaponRot, returnT);
+                sharpness = 14f;
+            }
+        }
+
+        private void UpdateTrail(bool active)
+        {
+            if (bladeTrail == null)
+            {
+                return;
+            }
+
+            if (active && !bladeTrail.emitting)
+            {
+                var isIaiFull = _move == MoveId.Iai_DrawSlash && _isFullCharged;
+                var isIai = _move == MoveId.Iai_DrawSlash;
+                bladeTrail.widthMultiplier = isIaiFull ? 2.2f : (isIai ? 1.5f : 1.0f);
+                bladeTrail.time = isIai ? 0.22f : 0.16f;
+                var startCol = isIaiFull
+                    ? new Color(1.0f, 0.965f, 0.84f, 0.92f)   // gilded-white flash edge
+                    : new Color(0.92f, 0.90f, 0.85f, 0.72f);  // xuan-paper white edge
+                var midCol = new Color(0.12f, 0.13f, 0.15f, 0.88f); // pine-soot ink black
+                var grad = new Gradient();
+                grad.SetKeys(
+                    new[]
+                    {
+                        new GradientColorKey(startCol, 0f),
+                        new GradientColorKey(midCol, 0.28f),
+                        new GradientColorKey(midCol, 1f)
+                    },
+                    new[]
+                    {
+                        new GradientAlphaKey(startCol.a, 0f),
+                        new GradientAlphaKey(0.75f, 0.35f),
+                        new GradientAlphaKey(0f, 1f)
+                    });
+                bladeTrail.colorGradient = grad;
+                bladeTrail.emitting = true;
+            }
+            else if (!active && bladeTrail.emitting)
+            {
+                bladeTrail.emitting = false;
+            }
+        }
+
+        private void UpdateCrossFlash(float dt)
+        {
+            if (_flashElapsed < 0f || crossFlashRoot == null)
+            {
+                return;
+            }
+
+            _flashElapsed += dt;
+            if (_flashElapsed >= FlashDuration)
+            {
+                _flashElapsed = -1f;
+                crossFlashRoot.gameObject.SetActive(false);
+                return;
+            }
+
+            var norm = _flashElapsed / FlashDuration;
+            var ease = 1f - (1f - norm) * (1f - norm);
+            var scale = Mathf.Lerp(0.15f, 1.35f, ease);
+            var alpha = 1f - norm * norm;
+
+            var cam = UnityEngine.Camera.main;
+            if (cam != null)
+            {
+                crossFlashRoot.rotation = Quaternion.LookRotation(cam.transform.forward, cam.transform.up);
+            }
+
+            crossFlashRoot.localScale = new Vector3(scale, scale, 1f);
+            if (_flashRenderers != null)
+            {
+                var c = Color.Lerp(new Color(1f, 0.965f, 0.84f, alpha), new Color(0.95f, 0.788f, 0.42f, alpha), norm * 0.5f);
+                _flashBlock.SetColor(BaseColorId, c);
+                _flashBlock.SetColor(ColorId, c);
+                for (var i = 0; i < _flashRenderers.Length; i++)
+                {
+                    _flashRenderers[i].SetPropertyBlock(_flashBlock);
+                }
+            }
+        }
+    }
+}

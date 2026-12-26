@@ -1,3 +1,4 @@
+using System;
 using InkBlade.Camera;
 using InkBlade.Core;
 using InkBlade.Input;
@@ -46,11 +47,41 @@ namespace InkBlade.Character
         private Vector3 _dashDirection;
         private float _verticalVelocity;
         private string _lastAction = "None";
+        private bool _isCombatOverrideActive;
+        private Vector3 _combatHorizontalVelocity;
+        private Vector3 _combatFacingDirection;
 
         public CombatClock Clock => _clock;
-        public string StateName => _state.ToString();
+        public InputBuffer InputBuffer => _inputBuffer;
+        public AttackPressTracker AttackTracker => _attackTracker;
+        public bool IsAttackHeld => _attackTracker.IsHolding;
+        public int CurrentHitstopFrames => _clock.HitstopFrames;
+        public string StateName => _isCombatOverrideActive ? "Combat" : _state.ToString();
         public string LastAction => _lastAction;
         public bool IsGrounded => _controller != null && _controller.isGrounded;
+
+        public event Action<int> OnCombatLogicTick;
+
+        public void SetCombatMotionOverride(bool active, Vector3 horizontalVelocity, Vector3 facingDirection)
+        {
+            _isCombatOverrideActive = active;
+            _combatHorizontalVelocity = horizontalVelocity;
+            _combatFacingDirection = facingDirection;
+        }
+
+        public void TriggerHitstop(int frames)
+        {
+            _clock.TriggerHitstop(frames);
+        }
+
+        public void ForceStartDashFromCancel()
+        {
+            _isCombatOverrideActive = false;
+            _combatHorizontalVelocity = Vector3.zero;
+            _dashCooldownFrames = 0;
+            StartDash();
+            _lastAction = "Dash (Cancel)";
+        }
 
         public void Configure(PlayerInputReader reader, LockOnController lockCtrl, CharacterSockets characterSockets)
         {
@@ -125,7 +156,11 @@ namespace InkBlade.Character
             switch (_state)
             {
                 case MotorState.Locomotion:
-                    TryConsumeMovementActions(frame);
+                    OnCombatLogicTick?.Invoke(frame);
+                    if (!_isCombatOverrideActive && _state == MotorState.Locomotion)
+                    {
+                        TryConsumeMovementActions(frame);
+                    }
                     break;
                 case MotorState.DashStartup:
                     _stateFrame++;
@@ -147,7 +182,16 @@ namespace InkBlade.Character
                     _stateFrame++;
                     if (_stateFrame >= DashCancelFromRecoveryFrame)
                     {
-                        TryConsumeMovementActions(frame);
+                        OnCombatLogicTick?.Invoke(frame);
+                        if (_isCombatOverrideActive)
+                        {
+                            _state = MotorState.Locomotion;
+                            _stateFrame = 0;
+                        }
+                        else if (_state == MotorState.DashRecovery)
+                        {
+                            TryConsumeMovementActions(frame);
+                        }
                     }
                     if (_state == MotorState.DashRecovery && _stateFrame >= DashRecoveryFrames)
                     {
@@ -157,12 +201,15 @@ namespace InkBlade.Character
                     break;
             }
 
-            // Record non-combat-loop Stage 2 actions so HUD shows buffer flow cleanly.
-            if (_inputBuffer.TryConsume(CombatAction.AttackLight, frame)) _lastAction = "AttackLight";
-            else if (_inputBuffer.TryConsume(CombatAction.AttackHoldTrigger, frame)) _lastAction = "AttackHoldTrigger (12F)";
-            else if (_inputBuffer.TryConsume(CombatAction.AttackRelease, frame)) _lastAction = "AttackRelease";
-            else if (_inputBuffer.TryConsume(CombatAction.Deflect, frame)) _lastAction = "Deflect";
-            else if (_inputBuffer.TryConsume(CombatAction.Talisman, frame)) _lastAction = "Talisman";
+            if (OnCombatLogicTick == null)
+            {
+                // Stage 1 standalone fallback when no combat controller is attached.
+                if (_inputBuffer.TryConsume(CombatAction.AttackLight, frame)) _lastAction = "AttackLight";
+                else if (_inputBuffer.TryConsume(CombatAction.AttackHoldTrigger, frame)) _lastAction = "AttackHoldTrigger (12F)";
+                else if (_inputBuffer.TryConsume(CombatAction.AttackRelease, frame)) _lastAction = "AttackRelease";
+                else if (_inputBuffer.TryConsume(CombatAction.Deflect, frame)) _lastAction = "Deflect";
+                else if (_inputBuffer.TryConsume(CombatAction.Talisman, frame)) _lastAction = "Talisman";
+            }
 
             _inputBuffer.PruneExpired(frame);
         }
@@ -220,7 +267,19 @@ namespace InkBlade.Character
             var horizontalVelocity = Vector3.zero;
             var moveDir = GetDesiredMoveDirection();
 
-            if (_state == MotorState.DashActive)
+            if (_clock.HitstopFrames > 0)
+            {
+                // Freeze horizontal motion and airborne drop during hitstop while keeping grounded contact.
+                var holdY = _controller.isGrounded ? -2f : 0f;
+                _controller.Move(new Vector3(0f, holdY * dt, 0f));
+                return;
+            }
+
+            if (_isCombatOverrideActive)
+            {
+                horizontalVelocity = _combatHorizontalVelocity;
+            }
+            else if (_state == MotorState.DashActive)
             {
                 var dashDuration = DashActiveFrames * CombatClock.FixedStep;
                 var t = Mathf.Clamp01((_stateFrame + 0.5f) / DashActiveFrames);
@@ -310,7 +369,11 @@ namespace InkBlade.Character
         private void UpdateFacing(bool isLocked, Vector3 moveDir, float dt)
         {
             Vector3 faceDir = Vector3.zero;
-            if (isLocked)
+            if (_isCombatOverrideActive && _combatFacingDirection.sqrMagnitude > 1e-4f)
+            {
+                faceDir = _combatFacingDirection;
+            }
+            else if (isLocked)
             {
                 faceDir = lockOnController.CurrentTarget.LockAnchor.position - transform.position;
                 faceDir.y = 0f;

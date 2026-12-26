@@ -189,7 +189,7 @@ else {
     }
 }
 
-$allOk = ($validatorExit -eq 0) -and ($testExit -eq 0) -and (Test-Path $resultsXml) -and ($total -ge 8) -and ($passed -eq $total) -and ($failed -eq 0)
+$allOk = ($validatorExit -eq 0) -and ($testExit -eq 0) -and (Test-Path $resultsXml) -and ($total -ge 18) -and ($passed -eq $total) -and ($failed -eq 0)
 Write-Output ""
 if ($allOk) {
     Write-Output "CHECK_UNITY: PASS"

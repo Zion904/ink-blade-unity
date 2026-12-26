@@ -1,0 +1,167 @@
+using UnityEngine;
+
+namespace InkBlade.Combat
+{
+    [RequireComponent(typeof(AudioSource))]
+    public sealed class CombatAudioSynth : MonoBehaviour
+    {
+        private const int SampleRate = 44100;
+
+        private AudioSource _source;
+        private AudioClip _lightSwingClip;
+        private AudioClip _iaiDingClip;
+        private AudioClip _iaiChuaFullClip;
+        private AudioClip _iaiChuaLightClip;
+        private AudioClip _bambooSliceClip;
+        private AudioClip _dummyHitLightClip;
+        private AudioClip _dummyHitHeavyClip;
+
+        private void Awake()
+        {
+            _source = GetComponent<AudioSource>();
+            _source.playOnAwake = false;
+            _source.spatialBlend = 0f;
+
+            _lightSwingClip = CreateWhooshClip("SFX_LightSwing", 0.14f, 520f, 180f, 0.35f, 101);
+            _iaiDingClip = CreateDingClip("SFX_IaiDing", 0.48f);
+            _iaiChuaFullClip = CreateIaiChuaClip("SFX_IaiChua_Full", 0.28f, true, 202);
+            _iaiChuaLightClip = CreateIaiChuaClip("SFX_IaiChua_Light", 0.20f, false, 203);
+            _bambooSliceClip = CreateBambooSliceClip("SFX_BambooSlice", 0.16f, 303);
+            _dummyHitLightClip = CreateHitThudClip("SFX_DummyHit_Light", 0.13f, 145f, 0.55f, 404);
+            _dummyHitHeavyClip = CreateHitThudClip("SFX_DummyHit_Heavy", 0.22f, 105f, 0.85f, 405);
+        }
+
+        public void PlayLightSwing() => Play(_lightSwingClip, 0.65f);
+        public void PlayIaiDing() => Play(_iaiDingClip, 0.85f);
+        public void PlayIaiChua(bool fullCharged) => Play(fullCharged ? _iaiChuaFullClip : _iaiChuaLightClip, fullCharged ? 0.9f : 0.7f);
+        public void PlayBambooSlice() => Play(_bambooSliceClip, 0.8f);
+        public void PlayDummyHit(bool heavy) => Play(heavy ? _dummyHitHeavyClip : _dummyHitLightClip, heavy ? 0.85f : 0.65f);
+
+        private void Play(AudioClip clip, float volume)
+        {
+            if (_source != null && clip != null)
+            {
+                _source.PlayOneShot(clip, volume);
+            }
+        }
+
+        private static AudioClip CreateWhooshClip(string name, float duration, float startHz, float endHz, float gain, int seed)
+        {
+            var count = Mathf.CeilToInt(SampleRate * duration);
+            var data = new float[count];
+            var rng = new System.Random(seed);
+            var filtered = 0f;
+            var phase = 0f;
+
+            for (var i = 0; i < count; i++)
+            {
+                var t = (float)i / count;
+                var env = Mathf.Sin(t * Mathf.PI) * (1f - t * 0.35f);
+                var noise = (float)(rng.NextDouble() * 2.0 - 1.0);
+                filtered = Mathf.Lerp(filtered, noise, 0.12f + (1f - t) * 0.18f);
+                var freq = Mathf.Lerp(startHz, endHz, t);
+                phase += (2f * Mathf.PI * freq) / SampleRate;
+                data[i] = Mathf.Clamp((filtered * 0.85f + Mathf.Sin(phase) * 0.15f) * env * gain, -1f, 1f);
+            }
+
+            return BuildClip(name, data);
+        }
+
+        private static AudioClip CreateDingClip(string name, float duration)
+        {
+            var count = Mathf.CeilToInt(SampleRate * duration);
+            var data = new float[count];
+            const float f0 = 1760f;
+            const float twoPi = 2f * Mathf.PI;
+
+            for (var i = 0; i < count; i++)
+            {
+                var time = (float)i / SampleRate;
+                var attack = Mathf.Clamp01(time / 0.002f);
+                var s1 = Mathf.Sin(twoPi * f0 * time) * Mathf.Exp(-time * 7.5f);
+                var s2 = Mathf.Sin(twoPi * (f0 * 2f) * time) * Mathf.Exp(-time * 12f) * 0.48f;
+                var s3 = Mathf.Sin(twoPi * (f0 * 3f) * time) * Mathf.Exp(-time * 19f) * 0.25f;
+                data[i] = Mathf.Clamp((s1 + s2 + s3) * attack * 0.6f, -1f, 1f);
+            }
+
+            return BuildClip(name, data);
+        }
+
+        private static AudioClip CreateIaiChuaClip(string name, float duration, bool fullCharged, int seed)
+        {
+            var count = Mathf.CeilToInt(SampleRate * duration);
+            var data = new float[count];
+            var rng = new System.Random(seed);
+            var hpPrev = 0f;
+            var prevNoise = 0f;
+            var scrapePhase = 0f;
+            var scrapeGain = fullCharged ? 0.34f : 0.2f;
+
+            for (var i = 0; i < count; i++)
+            {
+                var t = (float)i / count;
+                var env = Mathf.Pow(1f - t, 1.45f) * Mathf.Clamp01(t / 0.04f);
+                var noise = (float)(rng.NextDouble() * 2.0 - 1.0);
+                // Simple high-pass for sharp blade-draw hiss.
+                hpPrev = 0.88f * (hpPrev + noise - prevNoise);
+                prevNoise = noise;
+
+                var freq = Mathf.Lerp(fullCharged ? 4200f : 3100f, 1350f, t);
+                scrapePhase += (2f * Mathf.PI * freq) / SampleRate;
+                var metallic = Mathf.Sin(scrapePhase) * Mathf.Exp(-t * 9f) * scrapeGain;
+                var slashBody = hpPrev * (fullCharged ? 0.72f : 0.55f);
+                data[i] = Mathf.Clamp((metallic + slashBody) * env, -1f, 1f);
+            }
+
+            return BuildClip(name, data);
+        }
+
+        private static AudioClip CreateBambooSliceClip(string name, float duration, int seed)
+        {
+            var count = Mathf.CeilToInt(SampleRate * duration);
+            var data = new float[count];
+            var rng = new System.Random(seed);
+
+            for (var i = 0; i < count; i++)
+            {
+                var t = (float)i / count;
+                var time = (float)i / SampleRate;
+                var env = Mathf.Exp(-time * 28f);
+                var noise = (float)(rng.NextDouble() * 2.0 - 1.0);
+                var hollow = Mathf.Sin(2f * Mathf.PI * Mathf.Lerp(920f, 410f, t) * time) * 0.55f;
+                var snap = noise * Mathf.Exp(-time * 55f) * 0.65f;
+                data[i] = Mathf.Clamp((hollow + snap) * env * 0.85f, -1f, 1f);
+            }
+
+            return BuildClip(name, data);
+        }
+
+        private static AudioClip CreateHitThudClip(string name, float duration, float baseHz, float gain, int seed)
+        {
+            var count = Mathf.CeilToInt(SampleRate * duration);
+            var data = new float[count];
+            var rng = new System.Random(seed);
+            var phase = 0f;
+
+            for (var i = 0; i < count; i++)
+            {
+                var t = (float)i / count;
+                var time = (float)i / SampleRate;
+                var env = Mathf.Exp(-time * 18f);
+                phase += (2f * Mathf.PI * Mathf.Lerp(baseHz * 1.6f, baseHz * 0.6f, t)) / SampleRate;
+                var punch = Mathf.Sin(phase) * 0.8f;
+                var impact = (float)(rng.NextDouble() * 2.0 - 1.0) * Mathf.Exp(-time * 60f) * 0.35f;
+                data[i] = Mathf.Clamp((punch + impact) * env * gain, -1f, 1f);
+            }
+
+            return BuildClip(name, data);
+        }
+
+        private static AudioClip BuildClip(string name, float[] samples)
+        {
+            var clip = AudioClip.Create(name, samples.Length, 1, SampleRate, false);
+            clip.SetData(samples, 0);
+            return clip;
+        }
+    }
+}

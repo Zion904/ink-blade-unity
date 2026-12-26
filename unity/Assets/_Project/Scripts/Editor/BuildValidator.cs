@@ -2,8 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Cinemachine;
+using InkBlade.Arena;
 using InkBlade.Camera;
 using InkBlade.Character;
+using InkBlade.Combat;
 using InkBlade.Input;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -282,6 +284,124 @@ namespace InkBlade.Editor
             if (failures.Count == vcamBefore)
             {
                 Debug.Log($"[BuildValidator] PASS: Single-pipeline camera collision verified (VCams={followVcamCount}, FollowFilter=0, CinemachineCollider present).");
+            }
+
+            CheckStage2Contracts(failures);
+        }
+
+        private static void CheckStage2Contracts(List<string> failures)
+        {
+            var before = failures.Count;
+            var expectedMoves = new[]
+            {
+                ("Assets/_Project/Data/Moves/Move_Light_1.asset", MoveId.Light_1),
+                ("Assets/_Project/Data/Moves/Move_Light_2.asset", MoveId.Light_2),
+                ("Assets/_Project/Data/Moves/Move_Light_3.asset", MoveId.Light_3),
+                ("Assets/_Project/Data/Moves/Move_Iai_Charge.asset", MoveId.Iai_Charge),
+                ("Assets/_Project/Data/Moves/Move_Iai_DrawSlash.asset", MoveId.Iai_DrawSlash)
+            };
+
+            foreach (var (path, id) in expectedMoves)
+            {
+                var move = AssetDatabase.LoadAssetAtPath<MoveDataSO>(path);
+                if (move == null)
+                {
+                    failures.Add($"Stage 2 contract failed: missing MoveDataSO at '{path}'.");
+                    continue;
+                }
+
+                if (move.moveId != id)
+                {
+                    failures.Add($"Stage 2 contract failed: '{path}' moveId is {move.moveId}, expected {id}.");
+                }
+
+                if (id == MoveId.Iai_Charge && move.chargeFullFrames != 30)
+                {
+                    failures.Add($"Stage 2 contract failed: Move_Iai_Charge.chargeFullFrames is {move.chargeFullFrames}, expected 30.");
+                }
+
+                if (id == MoveId.Iai_DrawSlash && Mathf.Abs(move.dashDistance - 4.5f) > 0.01f)
+                {
+                    failures.Add($"Stage 2 contract failed: Move_Iai_DrawSlash.dashDistance is {move.dashDistance}, expected 4.5.");
+                }
+            }
+
+            var combat = UnityEngine.Object.FindObjectOfType<SamuraiCombatController>();
+            if (combat == null)
+            {
+                failures.Add("Stage 2 contract failed: SamuraiCombatController missing in scene.");
+            }
+            else if (!combat.HasAllMoveAssets())
+            {
+                failures.Add("Stage 2 contract failed: SamuraiCombatController has unassigned MoveDataSO reference(s).");
+            }
+
+            if (UnityEngine.Object.FindObjectOfType<WhiteboxBladeAnimator>() == null)
+                failures.Add("Stage 2 contract failed: WhiteboxBladeAnimator missing in scene.");
+            if (UnityEngine.Object.FindObjectOfType<BladeHitDetector>() == null)
+                failures.Add("Stage 2 contract failed: BladeHitDetector missing in scene.");
+            if (UnityEngine.Object.FindObjectOfType<CombatAudioSynth>() == null)
+                failures.Add("Stage 2 contract failed: CombatAudioSynth missing in scene.");
+
+            var bamboos = UnityEngine.Object.FindObjectsOfType<SliceableBamboo>();
+            var validBamboos = bamboos.Count(b => b != null && Mathf.Abs(b.transform.position.y) <= 0.02f);
+            if (validBamboos < 10)
+            {
+                failures.Add($"Stage 2 contract failed: expected at least 10 SliceableBamboo at Y=0, found {validBamboos}.");
+            }
+
+            var nonTriggerBamboos = bamboos.Count(b =>
+            {
+                var cap = b != null ? b.GetComponent<CapsuleCollider>() : null;
+                return cap == null || !cap.isTrigger;
+            });
+            if (nonTriggerBamboos > 0)
+            {
+                failures.Add($"Stage 2 hotfix failed: {nonTriggerBamboos} SliceableBamboo object(s) missing trigger CapsuleCollider.");
+            }
+
+            var matBefore = failures.Count;
+            var trailMat = AssetDatabase.LoadAssetAtPath<Material>("Assets/_Project/Art/Materials/Whitebox_InkTrail.mat");
+            if (trailMat == null)
+            {
+                failures.Add("Stage 2 hotfix failed: missing Whitebox_InkTrail.mat.");
+            }
+            else
+            {
+                if (trailMat.shader == null || trailMat.shader.name != "Universal Render Pipeline/Particles/Unlit")
+                {
+                    failures.Add($"Stage 2 hotfix failed: Whitebox_InkTrail shader is '{trailMat.shader?.name}', expected 'Universal Render Pipeline/Particles/Unlit'.");
+                }
+                if (!trailMat.HasProperty("_Cull") || Mathf.Abs(trailMat.GetFloat("_Cull")) > 0.01f)
+                {
+                    failures.Add("Stage 2 hotfix failed: Whitebox_InkTrail _Cull must be 0 (double-sided).");
+                }
+            }
+
+            var flashMat = AssetDatabase.LoadAssetAtPath<Material>("Assets/_Project/Art/Materials/Whitebox_GoldFlash.mat");
+            if (flashMat == null)
+            {
+                failures.Add("Stage 2 hotfix failed: missing Whitebox_GoldFlash.mat.");
+            }
+            else if (!flashMat.HasProperty("_Cull") || Mathf.Abs(flashMat.GetFloat("_Cull")) > 0.01f)
+            {
+                failures.Add("Stage 2 hotfix failed: Whitebox_GoldFlash _Cull must be 0 (double-sided).");
+            }
+
+            if (failures.Count == matBefore)
+            {
+                Debug.Log("[BuildValidator] PASS: Stage 2 VFX materials verified (InkTrail=Particles/Unlit _Cull=0, GoldFlash _Cull=0).");
+            }
+
+            var dummies = UnityEngine.Object.FindObjectsOfType<CombatDummy>();
+            if (dummies.Length < 2)
+            {
+                failures.Add($"Stage 2 contract failed: expected at least 2 CombatDummy objects, found {dummies.Length}.");
+            }
+
+            if (failures.Count == before)
+            {
+                Debug.Log($"[BuildValidator] PASS: Stage 2 combat contracts verified (5 MoveDataSO, combat components, SliceableBamboo={validBamboos} [all trigger], CombatDummy={dummies.Length}).");
             }
         }
 
