@@ -102,11 +102,15 @@ namespace InkBlade.Editor
                 AssetDatabase.Refresh();
             }
 
-            var litShader = Shader.Find("Universal Render Pipeline/Lit");
-            if (litShader == null)
+            var inkShader = Shader.Find("InkBlade/InkWashLit");
+            if (inkShader == null)
             {
-                throw new InvalidOperationException("Shader 'Universal Render Pipeline/Lit' not found.");
+                throw new InvalidOperationException("Shader 'InkBlade/InkWashLit' not found.");
             }
+
+            ColorUtility.TryParseHtmlString("#2E333A", out var shadowInk);
+            ColorUtility.TryParseHtmlString("#C7CCD1", out var midTint);
+            ColorUtility.TryParseHtmlString("#21262E", out var rimInk);
 
             var result = new Dictionary<string, Material>(StringComparer.Ordinal);
             foreach (var spec in InkPalette)
@@ -115,28 +119,29 @@ namespace InkBlade.Editor
                 var mat = AssetDatabase.LoadAssetAtPath<Material>(path);
                 if (mat == null)
                 {
-                    mat = new Material(litShader) { name = spec.name };
+                    mat = new Material(inkShader) { name = spec.name };
                     AssetDatabase.CreateAsset(mat, path);
                 }
-                else if (mat.shader != litShader)
+                else if (mat.shader != inkShader)
                 {
-                    mat.shader = litShader;
+                    mat.shader = inkShader;
                 }
 
                 ColorUtility.TryParseHtmlString(spec.hex, out var col);
                 mat.SetColor("_BaseColor", col);
+                mat.SetColor("_ShadowColor", shadowInk);
+                mat.SetColor("_MidTint", midTint);
+                mat.SetColor("_RimColor", rimInk);
+                mat.SetFloat("_RimPower", 3.2f);
+                mat.SetFloat("_RimStrength", spec.emissive ? 0.08f : 0.28f);
+                mat.SetFloat("_ShadowThreshold1", 0.18f);
+                mat.SetFloat("_ShadowThreshold2", 0.55f);
+                mat.SetFloat("_BandSoftness", 0.06f);
                 mat.SetFloat("_Smoothness", spec.smoothness);
                 mat.SetFloat("_Metallic", spec.metallic);
-                if (spec.emissive)
-                {
-                    mat.EnableKeyword("_EMISSION");
-                    mat.SetColor("_EmissionColor", col * 1.15f);
-                }
-                else
-                {
-                    mat.DisableKeyword("_EMISSION");
-                    mat.SetColor("_EmissionColor", Color.black);
-                }
+                mat.SetFloat("_Cull", spec.name == "Mat_Ink_BambooGreen" ? 0f : 2f);
+                mat.DisableKeyword("_EMISSION");
+                mat.SetColor("_EmissionColor", spec.emissive ? col * 1.15f : Color.black);
 
                 EditorUtility.SetDirty(mat);
                 result[spec.name] = mat;

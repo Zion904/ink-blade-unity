@@ -496,25 +496,47 @@ namespace InkBlade.Combat
             if (active && !bladeTrail.emitting)
             {
                 var isGold = _move == MoveId.Golden_Counter || _move == MoveId.Deathblow_Issen || (_move == MoveId.Iai_DrawSlash && _isFullCharged);
-                var isWide = _move == MoveId.Iai_DrawSlash || _move == MoveId.Deathblow_Issen || _move == MoveId.Golden_Counter;
-                bladeTrail.widthMultiplier = _move == MoveId.Deathblow_Issen ? 2.6f : (isGold ? 2.2f : (isWide ? 1.5f : 1.0f));
-                bladeTrail.time = isWide ? 0.22f : 0.16f;
+                float width;
+                float duration;
+                if (_move == MoveId.Deathblow_Issen)
+                {
+                    width = 1.65f;
+                    duration = 0.18f;
+                }
+                else if (isGold)
+                {
+                    width = 1.45f;
+                    duration = 0.17f;
+                }
+                else if (_move == MoveId.Iai_DrawSlash)
+                {
+                    width = 1.15f;
+                    duration = 0.16f;
+                }
+                else
+                {
+                    width = 0.90f;
+                    duration = 0.14f;
+                }
+
+                bladeTrail.widthMultiplier = width;
+                bladeTrail.time = duration;
                 var startCol = isGold
-                    ? new Color(1.0f, 0.965f, 0.84f, 0.92f)
-                    : new Color(0.92f, 0.90f, 0.85f, 0.72f);
-                var midCol = new Color(0.12f, 0.13f, 0.15f, 0.88f);
+                    ? new Color(1.0f, 0.965f, 0.84f, 0.95f)
+                    : new Color(0.92f, 0.90f, 0.85f, 0.78f);
+                var midCol = new Color(0.11f, 0.12f, 0.14f, 0.90f);
                 var grad = new Gradient();
                 grad.SetKeys(
                     new[]
                     {
                         new GradientColorKey(startCol, 0f),
-                        new GradientColorKey(midCol, 0.28f),
+                        new GradientColorKey(midCol, 0.22f),
                         new GradientColorKey(midCol, 1f)
                     },
                     new[]
                     {
                         new GradientAlphaKey(startCol.a, 0f),
-                        new GradientAlphaKey(0.75f, 0.35f),
+                        new GradientAlphaKey(0.80f, 0.28f),
                         new GradientAlphaKey(0f, 1f)
                     });
                 bladeTrail.colorGradient = grad;

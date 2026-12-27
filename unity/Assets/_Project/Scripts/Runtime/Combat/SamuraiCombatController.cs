@@ -11,6 +11,9 @@ namespace InkBlade.Combat
     public sealed class SamuraiCombatController : MonoBehaviour
     {
         private const float DeathblowRange = 4.6f;
+        private const float IssenWhiteoutDuration = 0.22f;
+        private const float IssenWhiteoutPeak = 0.85f;
+        private static readonly int InkIssenWhiteoutId = Shader.PropertyToID("_InkIssenWhiteout");
 
         [Header("References")]
         [SerializeField] private SamuraiMotor motor;
@@ -192,6 +195,7 @@ namespace InkBlade.Combat
 
         private void OnDisable()
         {
+            Shader.SetGlobalFloat(InkIssenWhiteoutId, 0f);
             if (motor != null)
             {
                 motor.OnCombatLogicTick -= HandleCombatLogicTick;
@@ -201,6 +205,7 @@ namespace InkBlade.Combat
 
         private void OnDestroy()
         {
+            Shader.SetGlobalFloat(InkIssenWhiteoutId, 0f);
             if (_fsm != null)
             {
                 _fsm.OnMoveStarted -= HandleMoveStarted;
@@ -220,6 +225,11 @@ namespace InkBlade.Combat
             {
                 IssenFlashRemaining = Mathf.Max(0f, IssenFlashRemaining - Time.unscaledDeltaTime);
             }
+
+            var whiteout = IssenFlashRemaining > 0f
+                ? Mathf.Clamp01(IssenFlashRemaining / IssenWhiteoutDuration) * IssenWhiteoutPeak
+                : 0f;
+            Shader.SetGlobalFloat(InkIssenWhiteoutId, whiteout);
 
             if (Keyboard.current != null)
             {
@@ -274,6 +284,7 @@ namespace InkBlade.Combat
             _fsm?.ResetAll();
             _lastProcessedEnemyHitId = -1;
             IssenFlashRemaining = 0f;
+            Shader.SetGlobalFloat(InkIssenWhiteoutId, 0f);
             LastCombatEvent = "Duel Reset";
             motor?.ResetForDuel(_spawnPos, _spawnRot);
             roninEnemy?.SetHitstop(false);
@@ -489,7 +500,7 @@ namespace InkBlade.Combat
             else if (move == MoveId.Deathblow_Issen && roninEnemy != null)
             {
                 roninEnemy.BeginDeathblowFreeze();
-                IssenFlashRemaining = 0.20f;
+                IssenFlashRemaining = IssenWhiteoutDuration;
                 audioSynth?.PlayIaiChua(true);
                 cameraRig?.TriggerShake(0.14f, 0.18f);
                 LastCombatEvent = "ISSEN!";

@@ -6,6 +6,7 @@ using InkBlade.Arena;
 using InkBlade.Camera;
 using InkBlade.Character;
 using InkBlade.Combat;
+using InkBlade.Core;
 using InkBlade.Enemy;
 using InkBlade.Input;
 using InkBlade.UI;
@@ -370,9 +371,9 @@ namespace InkBlade.Editor
             }
             else
             {
-                if (trailMat.shader == null || trailMat.shader.name != "Universal Render Pipeline/Particles/Unlit")
+                if (trailMat.shader == null || trailMat.shader.name != "InkBlade/InkBladeTrail")
                 {
-                    failures.Add($"Stage 2 hotfix failed: Whitebox_InkTrail shader is '{trailMat.shader?.name}', expected 'Universal Render Pipeline/Particles/Unlit'.");
+                    failures.Add($"Stage 2 hotfix failed: Whitebox_InkTrail shader is '{trailMat.shader?.name}', expected 'InkBlade/InkBladeTrail'.");
                 }
                 if (!trailMat.HasProperty("_Cull") || Mathf.Abs(trailMat.GetFloat("_Cull")) > 0.01f)
                 {
@@ -392,7 +393,7 @@ namespace InkBlade.Editor
 
             if (failures.Count == matBefore)
             {
-                Debug.Log("[BuildValidator] PASS: Stage 2 VFX materials verified (InkTrail=Particles/Unlit _Cull=0, GoldFlash _Cull=0).");
+                Debug.Log("[BuildValidator] PASS: Stage 2 VFX materials verified (InkTrail=InkBlade/InkBladeTrail _Cull=0, GoldFlash _Cull=0).");
             }
 
             var dummies = UnityEngine.Object.FindObjectsOfType<CombatDummy>();
@@ -545,9 +546,18 @@ namespace InkBlade.Editor
 
                 foreach (var m in mats)
                 {
-                    if (m == null || m.shader == null || !m.shader.name.StartsWith("Universal Render Pipeline/", StringComparison.Ordinal))
+                    var shaderName = m != null && m.shader != null ? m.shader.name : null;
+                    var allowed = shaderName != null &&
+                                  (shaderName.StartsWith("Universal Render Pipeline/", StringComparison.Ordinal) ||
+                                   shaderName.StartsWith("InkBlade/", StringComparison.Ordinal));
+                    if (!allowed)
                     {
-                        failures.Add($"Stage 4 contract failed: '{r.name}' uses non-URP material/shader '{(m != null ? m.name : "null")}' ({(m != null && m.shader != null ? m.shader.name : "null")}).");
+                        failures.Add($"Stage 4 contract failed: '{r.name}' uses non-URP/InkBlade material/shader '{(m != null ? m.name : "null")}' ({shaderName ?? "null"}).");
+                        nonUrpCount++;
+                    }
+                    else if (shaderName.StartsWith("InkBlade/", StringComparison.Ordinal) && ShaderUtil.ShaderHasError(m.shader))
+                    {
+                        failures.Add($"Stage 4/5 contract failed: custom shader '{shaderName}' on '{r.name}' has compilation errors.");
                         nonUrpCount++;
                     }
                 }
@@ -555,7 +565,89 @@ namespace InkBlade.Editor
 
             if (failures.Count == before)
             {
-                Debug.Log($"[BuildValidator] PASS: Stage 4 stylized assets verified (9 FBX, all URP [{renderers.Length} renderers], Player={playerBoundsStr}, Ronin={roninBoundsStr}, Katana.maxZ={katana.bounds.max.z:F2}, Sheath.minZ={sheath.bounds.min.z:F2}, Torii.H={toriiBounds.size.y:F2}, Bamboo.H={bamboo.bounds.size.y:F2}).");
+                Debug.Log($"[BuildValidator] PASS: Stage 4 stylized assets verified (9 FBX, all URP/InkBlade [{renderers.Length} renderers], Player={playerBoundsStr}, Ronin={roninBoundsStr}, Katana.maxZ={katana.bounds.max.z:F2}, Sheath.minZ={sheath.bounds.min.z:F2}, Torii.H={toriiBounds.size.y:F2}, Bamboo.H={bamboo.bounds.size.y:F2}).");
+            }
+
+            CheckStage5Contracts(failures);
+        }
+
+        private static void CheckStage5Contracts(List<string> failures)
+        {
+            var before = failures.Count;
+            var requiredShaders = new[]
+            {
+                "InkBlade/InkWashLit",
+                "InkBlade/InkBladeTrail",
+                "InkBlade/InkWashPostProcess"
+            };
+
+            foreach (var shaderName in requiredShaders)
+            {
+                var shader = Shader.Find(shaderName);
+                if (shader == null)
+                {
+                    failures.Add($"Stage 5 contract failed: shader '{shaderName}' not found.");
+                }
+                else if (ShaderUtil.ShaderHasError(shader))
+                {
+                    var msgs = ShaderUtil.GetShaderMessages(shader);
+                    var detail = string.Join(" | ", msgs.Where(m => m.severity == UnityEditor.Rendering.ShaderCompilerMessageSeverity.Error).Select(m => $"L{m.line}:{m.message} ({m.platform})"));
+                    failures.Add($"Stage 5 contract failed: shader '{shaderName}' has compilation errors. {detail}");
+                }
+            }
+
+            var rendererData = AssetDatabase.LoadAssetAtPath<UniversalRendererData>("Assets/_Project/Settings/InkBlade_Renderer.asset");
+            var ppMat = AssetDatabase.LoadAssetAtPath<Material>("Assets/_Project/Art/Materials/Mat_Ink_PostProcess.mat");
+            if (rendererData == null)
+            {
+                failures.Add("Stage 5 contract failed: InkBlade_Renderer.asset not found.");
+            }
+            else
+            {
+                var feature = rendererData.rendererFeatures
+                    .OfType<InkWashPostProcessFeature>()
+                    .FirstOrDefault(f => f != null && f.isActive);
+                if (feature == null)
+                {
+                    failures.Add("Stage 5 contract failed: InkBlade_Renderer.asset missing enabled InkWashPostProcessFeature.");
+                }
+                else if (feature.Material == null || feature.Material != ppMat)
+                {
+                    failures.Add("Stage 5 contract failed: InkWashPostProcessFeature material must bind Mat_Ink_PostProcess.mat.");
+                }
+                else if (feature.Material.shader == null || feature.Material.shader.name != "InkBlade/InkWashPostProcess")
+                {
+                    failures.Add($"Stage 5 contract failed: Mat_Ink_PostProcess uses '{feature.Material.shader?.name}', expected 'InkBlade/InkWashPostProcess'.");
+                }
+            }
+
+            var lockVcamGo = GameObject.Find("VCam_LockOn");
+            var lockVcam = lockVcamGo != null ? lockVcamGo.GetComponent<CinemachineVirtualCamera>() : null;
+            var lockFollow = lockVcam != null ? lockVcam.GetCinemachineComponent<Cinemachine3rdPersonFollow>() : null;
+            if (lockFollow == null || lockFollow.ShoulderOffset.x < 0.85f)
+            {
+                var actual = lockFollow != null ? lockFollow.ShoulderOffset.x.ToString("F2") : "null";
+                failures.Add($"Stage 5 contract failed: VCam_LockOn ShoulderOffset.x expected >= 0.85, got {actual}.");
+            }
+
+            var bambooMat = AssetDatabase.LoadAssetAtPath<Material>("Assets/_Project/Art/Materials/Mat_Ink_BambooGreen.mat");
+            if (bambooMat == null || bambooMat.shader == null || bambooMat.shader.name != "InkBlade/InkWashLit")
+            {
+                failures.Add($"Stage 5 contract failed: Mat_Ink_BambooGreen expected shader 'InkBlade/InkWashLit', got '{bambooMat?.shader?.name}'.");
+            }
+            else if (!bambooMat.HasProperty("_Cull") || Mathf.Abs(bambooMat.GetFloat("_Cull")) > 0.01f)
+            {
+                failures.Add("Stage 5 contract failed: Mat_Ink_BambooGreen _Cull must be 0 (double-sided).");
+            }
+
+            if (!RenderSettings.fog)
+            {
+                failures.Add("Stage 5 contract failed: RenderSettings.fog must be true for ink-wash atmospheric depth.");
+            }
+
+            if (failures.Count == before)
+            {
+                Debug.Log($"[BuildValidator] PASS: Stage 5 ink-wash contracts verified (3 InkBlade shaders clean, InkWashPostProcessFeature active, VCam_LockOn.offsetX={lockFollow.ShoulderOffset.x:F2}, BambooGreen double-sided, Fog={RenderSettings.fog} [{RenderSettings.fogStartDistance:F0}-{RenderSettings.fogEndDistance:F0}m]).");
             }
         }
 

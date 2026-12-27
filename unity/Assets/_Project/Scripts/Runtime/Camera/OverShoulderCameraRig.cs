@@ -26,7 +26,7 @@ namespace InkBlade.Camera
         [SerializeField] private float maxPitch = 60f;
 
         [Header("Lock-On Tuning")]
-        [SerializeField] private float lockPitchDeg = 12f;
+        [SerializeField] private float lockPitchDeg = 13.5f;
         [SerializeField] private float lockTurnSharpness = 12f;
 
         private float _yaw;

@@ -5,6 +5,7 @@
         "Unity.InputSystem",
         "Cinemachine",
         "Unity.RenderPipelines.Universal.Runtime",
+        "Unity.RenderPipelines.Core.Runtime",
         "Unity.TextMeshPro"
     ],
     "includePlatforms": [],
