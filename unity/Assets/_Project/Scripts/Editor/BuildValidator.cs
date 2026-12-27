@@ -11,6 +11,7 @@ using InkBlade.Enemy;
 using InkBlade.Input;
 using InkBlade.UI;
 using UnityEditor;
+using UnityEditor.Animations;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -489,7 +490,9 @@ namespace InkBlade.Editor
             {
                 var go = AssetDatabase.LoadAssetAtPath<GameObject>(fbxPath);
                 var mf = go != null ? go.GetComponentInChildren<MeshFilter>(true) : null;
-                if (mf == null || mf.sharedMesh == null)
+                var smr = go != null ? go.GetComponentInChildren<SkinnedMeshRenderer>(true) : null;
+                var hasMesh = (mf != null && mf.sharedMesh != null) || (smr != null && smr.sharedMesh != null);
+                if (!hasMesh)
                 {
                     failures.Add($"Stage 4 contract failed: FBX '{fbxPath}' missing or has no Mesh.");
                 }
@@ -505,9 +508,11 @@ namespace InkBlade.Editor
                     continue;
                 }
 
-                var hasImportedMesh = go.GetComponentsInChildren<MeshFilter>(true)
+                var hasImportedStatic = go.GetComponentsInChildren<MeshFilter>(true)
                     .Any(mf => mf.sharedMesh != null && AssetDatabase.GetAssetPath(mf.sharedMesh).StartsWith("Assets/_Project/Art/", StringComparison.Ordinal));
-                if (!hasImportedMesh)
+                var hasImportedSkinned = go.GetComponentsInChildren<SkinnedMeshRenderer>(true)
+                    .Any(smr => smr.sharedMesh != null && AssetDatabase.GetAssetPath(smr.sharedMesh).StartsWith("Assets/_Project/Art/", StringComparison.Ordinal));
+                if (!hasImportedStatic && !hasImportedSkinned)
                 {
                     failures.Add($"Stage 4 contract failed: '{objName}' does not use an imported mesh from Assets/_Project/Art/.");
                 }
@@ -530,9 +535,11 @@ namespace InkBlade.Editor
 
             var toriiBounds = ComputeCombinedBounds(GameObject.Find("ToriiGate_North"));
 
-            // Ensure every active MeshRenderer uses URP shaders (no Standard pink/missing shaders).
+            // Ensure every active MeshRenderer/SkinnedMeshRenderer uses URP or clean InkBlade shaders.
             var nonUrpCount = 0;
-            var renderers = UnityEngine.Object.FindObjectsOfType<MeshRenderer>(false);
+            var renderers = UnityEngine.Object.FindObjectsOfType<Renderer>(false)
+                .Where(r => r is MeshRenderer || r is SkinnedMeshRenderer)
+                .ToArray();
             foreach (var r in renderers)
             {
                 if (!r.enabled) continue;
@@ -649,6 +656,186 @@ namespace InkBlade.Editor
             {
                 Debug.Log($"[BuildValidator] PASS: Stage 5 ink-wash contracts verified (3 InkBlade shaders clean, InkWashPostProcessFeature active, VCam_LockOn.offsetX={lockFollow.ShoulderOffset.x:F2}, BambooGreen double-sided, Fog={RenderSettings.fog} [{RenderSettings.fogStartDistance:F0}-{RenderSettings.fogEndDistance:F0}m]).");
             }
+
+            CheckStage6Contracts(failures);
+        }
+
+        private static void CheckStage6Contracts(List<string> failures)
+        {
+            var before = failures.Count;
+
+            foreach (var charFbx in new[] { "Assets/_Project/Art/Characters/Samurai_Player.fbx", "Assets/_Project/Art/Characters/Ronin_Enemy.fbx" })
+            {
+                var avatar = AssetDatabase.LoadAllAssetsAtPath(charFbx).OfType<Avatar>().FirstOrDefault(a => a != null && a.isHuman && a.isValid);
+                if (avatar == null)
+                {
+                    failures.Add($"Stage 6 contract failed: '{charFbx}' missing valid Humanoid Avatar.");
+                }
+            }
+
+            CheckRiggedCharacter("Player_Samurai", Stage6AnimatorBuilder.PlayerControllerPath, failures, out var playerSummary);
+            CheckRiggedCharacter("Enemy_BambooRonin", Stage6AnimatorBuilder.RoninControllerPath, failures, out var roninSummary);
+
+            var playerSockets = GameObject.Find("Player_Samurai")?.GetComponent<CharacterSockets>();
+            string socketErr = null;
+            if (playerSockets == null || !playerSockets.ValidateSockets(out socketErr))
+            {
+                failures.Add($"Stage 6 contract failed: Player CharacterSockets invalid ({socketErr ?? "missing"}).");
+            }
+
+            var playerAc = AssetDatabase.LoadAssetAtPath<AnimatorController>(Stage6AnimatorBuilder.PlayerControllerPath);
+            var roninAc = AssetDatabase.LoadAssetAtPath<AnimatorController>(Stage6AnimatorBuilder.RoninControllerPath);
+            var mask = AssetDatabase.LoadAssetAtPath<AvatarMask>(Stage6AnimatorBuilder.UpperBodyMaskPath);
+            if (playerAc == null || playerAc.layers.Length < 2)
+            {
+                failures.Add("Stage 6 contract failed: AC_SamuraiPlayer must have at least 2 layers.");
+            }
+            else
+            {
+                if (playerAc.layers[1].avatarMask == null || playerAc.layers[1].avatarMask != mask)
+                {
+                    failures.Add("Stage 6 contract failed: AC_SamuraiPlayer Layer 1 must bind UpperBody_AvatarMask.");
+                }
+
+                var requiredPlayerStates = new[] { "Locomotion", "Light_1", "Light_2", "Light_3", "Iai_Charge", "Iai_DrawSlash" };
+                foreach (var st in requiredPlayerStates)
+                {
+                    if (!HasStateWithMotion(playerAc.layers[0].stateMachine, st))
+                        failures.Add($"Stage 6 contract failed: AC_SamuraiPlayer Base Layer state '{st}' missing Motion.");
+                }
+                if (!HasStateWithMotion(playerAc.layers[1].stateMachine, "Upper_Guard"))
+                {
+                    failures.Add("Stage 6 contract failed: AC_SamuraiPlayer UpperBody Layer state 'Upper_Guard' missing Motion.");
+                }
+            }
+
+            var clipCount = 0;
+            foreach (var ac in new[] { playerAc, roninAc })
+            {
+                if (ac == null)
+                {
+                    failures.Add("Stage 6 contract failed: missing AnimatorController asset.");
+                    continue;
+                }
+                foreach (var layer in ac.layers)
+                {
+                    clipCount += ValidateStateMachineClips(layer.stateMachine, ac.name, failures);
+                }
+            }
+
+            if (failures.Count == before)
+            {
+                Debug.Log($"[BuildValidator] PASS: Stage 6 Humanoid mocap contracts verified (Player=[{playerSummary}], Ronin=[{roninSummary}], 2-layer AC+UpperBodyMask, clipsVerified={clipCount}).");
+            }
+        }
+
+        private static void CheckRiggedCharacter(string goName, string expectedControllerPath, List<string> failures, out string summary)
+        {
+            summary = "invalid";
+            var go = GameObject.Find(goName);
+            var animator = go != null ? go.GetComponentInChildren<Animator>(true) : null;
+            if (animator == null)
+            {
+                failures.Add($"Stage 6 contract failed: '{goName}' missing Animator.");
+                return;
+            }
+
+            var expectedAc = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(expectedControllerPath);
+            if (animator.runtimeAnimatorController != expectedAc)
+            {
+                failures.Add($"Stage 6 contract failed: '{goName}' AnimatorController mismatch.");
+            }
+            if (animator.applyRootMotion)
+            {
+                failures.Add($"Stage 6 contract failed: '{goName}' applyRootMotion must be false.");
+            }
+            if (animator.avatar == null || !animator.avatar.isHuman || !animator.avatar.isValid)
+            {
+                failures.Add($"Stage 6 contract failed: '{goName}' Animator avatar is not a valid Humanoid.");
+                return;
+            }
+
+            var rHand = animator.GetBoneTransform(HumanBodyBones.RightHand);
+            var lHand = animator.GetBoneTransform(HumanBodyBones.LeftHand);
+            var hips = animator.GetBoneTransform(HumanBodyBones.Hips);
+            var chest = animator.GetBoneTransform(HumanBodyBones.Chest);
+            if (rHand == null || lHand == null || hips == null || chest == null)
+            {
+                failures.Add($"Stage 6 contract failed: '{goName}' missing RightHand, LeftHand, Hips, or Chest bone transform.");
+                return;
+            }
+
+            var rX = go.transform.InverseTransformPoint(rHand.position).x;
+            var lX = go.transform.InverseTransformPoint(lHand.position).x;
+            if (rX <= lX)
+            {
+                failures.Add($"Stage 6 contract failed: '{goName}' hands appear mirrored (RightHand.x={rX:F3} <= LeftHand.x={lX:F3}).");
+            }
+
+            var wep = FindDeepChild(go.transform, "Hand_R_Weapon");
+            var sheath = FindDeepChild(go.transform, "Hip_L_Sheath");
+            if (wep == null || !wep.IsChildOf(rHand))
+            {
+                failures.Add($"Stage 6 contract failed: '{goName}' Hand_R_Weapon must be parented under RightHand.");
+            }
+            if (sheath == null || !sheath.IsChildOf(hips))
+            {
+                failures.Add($"Stage 6 contract failed: '{goName}' Hip_L_Sheath must be parented under Hips.");
+            }
+
+            summary = $"R.x={rX:F2}>L.x={lX:F2},chest=OK,rootMotion=false";
+        }
+
+        private static bool HasStateWithMotion(AnimatorStateMachine sm, string stateName)
+        {
+            return sm.states.Any(cs => cs.state != null && cs.state.name == stateName && cs.state.motion != null);
+        }
+
+        private static int ValidateStateMachineClips(AnimatorStateMachine sm, string acName, List<string> failures)
+        {
+            var count = 0;
+            foreach (var cs in sm.states)
+            {
+                var motion = cs.state?.motion;
+                if (motion is AnimationClip clip)
+                {
+                    if (clip.length <= 0.1f)
+                    {
+                        failures.Add($"Stage 6 contract failed: '{acName}/{cs.state.name}' clip '{clip.name}' length <= 0.1s ({clip.length:F3}).");
+                    }
+                    count++;
+                }
+                else if (motion is BlendTree tree)
+                {
+                    foreach (var child in tree.children)
+                    {
+                        if (child.motion is AnimationClip cc)
+                        {
+                            if (cc.length <= 0.1f)
+                            {
+                                failures.Add($"Stage 6 contract failed: '{acName}/{cs.state.name}' blend clip '{cc.name}' length <= 0.1s.");
+                            }
+                            count++;
+                        }
+                        else
+                        {
+                            failures.Add($"Stage 6 contract failed: '{acName}/{cs.state.name}' BlendTree contains null or non-clip child.");
+                        }
+                    }
+                }
+            }
+            return count;
+        }
+
+        private static Transform FindDeepChild(Transform root, string targetName)
+        {
+            if (root.name == targetName) return root;
+            for (var i = 0; i < root.childCount; i++)
+            {
+                var found = FindDeepChild(root.GetChild(i), targetName);
+                if (found != null) return found;
+            }
+            return null;
         }
 
         private static void CheckCharacterVisualBounds(string rootName, List<string> failures, out string summary)
@@ -673,7 +860,9 @@ namespace InkBlade.Editor
         private static Bounds ComputeCombinedBounds(GameObject root)
         {
             if (root == null) return new Bounds(Vector3.zero, Vector3.zero);
-            var renderers = root.GetComponentsInChildren<MeshRenderer>(true);
+            var renderers = root.GetComponentsInChildren<Renderer>(true)
+                .Where(r => r is MeshRenderer || r is SkinnedMeshRenderer)
+                .ToArray();
             if (renderers.Length == 0) return new Bounds(Vector3.zero, Vector3.zero);
             var bounds = renderers[0].bounds;
             for (var i = 1; i < renderers.Length; i++)

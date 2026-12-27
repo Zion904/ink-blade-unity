@@ -40,6 +40,7 @@ namespace InkBlade.Enemy
         public bool IsPostureBroken => _vitals.IsPostureBroken;
         public bool IsDead => _vitals.IsDead || _fsm.State == RoninState.DefeatedDead;
         public bool IsFrozenForDeathblow => _fsm.State == RoninState.DefeatedFrozen;
+        public Vector2 LocalMoveSpeedNormalized { get; private set; }
 
         public bool IsAiPaused
         {
@@ -158,6 +159,8 @@ namespace InkBlade.Enemy
                 }
 
                 // Skip CharacterController.Move and rotation while detectCollisions is false so Ronin never falls through ground.
+                LocalMoveSpeedNormalized = Vector2.zero;
+                animatorView?.SetLocomotion(LocalMoveSpeedNormalized);
                 animatorView?.SetPose(
                     _fsm.State,
                     _fsm.CurrentMove,
@@ -169,6 +172,13 @@ namespace InkBlade.Enemy
             }
 
             var dt = Time.deltaTime;
+            var targetLocal = _fsm.State == RoninState.PostureBroken
+                ? Vector2.zero
+                : new Vector2(
+                    Mathf.Clamp(Vector3.Dot(_desiredHorizontalVelocity, transform.right) / 1.65f, -1f, 1f),
+                    Mathf.Clamp(Vector3.Dot(_desiredHorizontalVelocity, transform.forward) / 3.8f, -1f, 1f));
+            LocalMoveSpeedNormalized = Vector2.Lerp(LocalMoveSpeedNormalized, targetLocal, 1f - Mathf.Exp(-12f * dt));
+
             var horizontalDelta = SamuraiMotor.ClampHorizontalDeltaToRadius(
                 transform.position,
                 _desiredHorizontalVelocity * dt,
@@ -183,6 +193,7 @@ namespace InkBlade.Enemy
                 transform.rotation = Quaternion.RotateTowards(transform.rotation, targetRot, turnRate * dt);
             }
 
+            animatorView?.SetLocomotion(LocalMoveSpeedNormalized);
             animatorView?.SetPose(
                 _fsm.State,
                 _fsm.CurrentMove,
@@ -291,6 +302,7 @@ namespace InkBlade.Enemy
             _vitals.ResetToFull(0);
             _fsm.Reset();
             _desiredHorizontalVelocity = Vector3.zero;
+            LocalMoveSpeedNormalized = Vector2.zero;
             _deadTimer = 0f;
             if (lockOnTarget != null)
             {

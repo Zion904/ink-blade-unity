@@ -266,6 +266,13 @@ namespace InkBlade.Combat
             {
                 var phaseTotal = GetCurrentPhaseTotalFrames();
                 var guarding = motor != null && motor.IsDeflectHeld && !_fsm.IsBusy && !_playerVitals.IsDead;
+                bladeAnimator.SetLocomotionState(
+                    motor != null ? motor.LocalMoveSpeedNormalized : Vector2.zero,
+                    motor == null || motor.IsGrounded,
+                    motor != null && motor.IsDashing,
+                    motor != null && motor.IsLockedOn,
+                    _playerVitals.IsDead,
+                    _fsm.PlayerStaggerFrames > 0);
                 bladeAnimator.SetCombatPose(
                     _fsm.CurrentMove,
                     _fsm.CurrentPhase,
@@ -383,7 +390,7 @@ namespace InkBlade.Combat
                     _playerVitals.AddQi(res.PlayerQiGain);
                     motor.TriggerHitstop(res.HitstopFrames);
                     audioSynth?.PlayMikiriStomp();
-                    bladeAnimator?.TriggerDeflectSpark();
+                    bladeAnimator?.TriggerDeflectSpark(playUpperDeflectImpact: false);
                     cameraRig?.TriggerShake(0.11f, 0.14f);
                     LastCombatEvent = "MIKIRI!";
                 }

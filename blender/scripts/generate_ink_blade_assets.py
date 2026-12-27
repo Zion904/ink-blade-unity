@@ -164,71 +164,346 @@ def finalize_object(bm, mat_list: list, mats: dict, name: str):
     return obj
 
 
+PART_HEAD = 1
+PART_NECK = 2
+PART_TORSO = 3
+PART_SASH = 4
+PART_LEG_L = 5
+PART_LEG_R = 6
+PART_ARM_L = 7
+PART_ARM_R = 8
+
+# Canonical 1.75m T-Pose skeleton facing Blender -Y (Unity +Z), head +Z (Unity +Y).
+# Left half is Blender +X (exports to Unity -X); Right half is Blender -X (exports to Unity +X).
+HUMAN_BONES_175 = [
+    ("Hips",          ( 0.00,  0.00, 0.90), ( 0.00,  0.00, 1.00), None),
+    ("Spine",         ( 0.00,  0.00, 1.00), ( 0.00,  0.00, 1.15), "Hips"),
+    ("Chest",         ( 0.00,  0.00, 1.15), ( 0.00,  0.00, 1.35), "Spine"),
+    ("Neck",          ( 0.00,  0.00, 1.35), ( 0.00,  0.00, 1.44), "Chest"),
+    ("Head",          ( 0.00,  0.00, 1.44), ( 0.00,  0.00, 1.66), "Neck"),
+    ("LeftUpperLeg",  ( 0.11,  0.00, 0.88), ( 0.11,  0.00, 0.48), "Hips"),
+    ("LeftLowerLeg",  ( 0.11,  0.00, 0.48), ( 0.11,  0.00, 0.08), "LeftUpperLeg"),
+    ("LeftFoot",      ( 0.11,  0.00, 0.08), ( 0.11, -0.14, 0.02), "LeftLowerLeg"),
+    ("RightUpperLeg", (-0.11,  0.00, 0.88), (-0.11,  0.00, 0.48), "Hips"),
+    ("RightLowerLeg", (-0.11,  0.00, 0.48), (-0.11,  0.00, 0.08), "RightUpperLeg"),
+    ("RightFoot",     (-0.11,  0.00, 0.08), (-0.11, -0.14, 0.02), "RightLowerLeg"),
+    ("LeftShoulder",  ( 0.04,  0.00, 1.32), ( 0.18,  0.00, 1.32), "Chest"),
+    ("LeftUpperArm",  ( 0.18,  0.00, 1.32), ( 0.44,  0.00, 1.32), "LeftShoulder"),
+    ("LeftLowerArm",  ( 0.44,  0.00, 1.32), ( 0.68,  0.00, 1.32), "LeftUpperArm"),
+    ("LeftHand",      ( 0.68,  0.00, 1.32), ( 0.78,  0.00, 1.32), "LeftLowerArm"),
+    ("RightShoulder", (-0.04,  0.00, 1.32), (-0.18,  0.00, 1.32), "Chest"),
+    ("RightUpperArm", (-0.18,  0.00, 1.32), (-0.44,  0.00, 1.32), "RightShoulder"),
+    ("RightLowerArm", (-0.44,  0.00, 1.32), (-0.68,  0.00, 1.32), "RightUpperArm"),
+    ("RightHand",     (-0.68,  0.00, 1.32), (-0.78,  0.00, 1.32), "RightLowerArm"),
+]
+
+
+def tag_untagged(bm, part_layer, part_id: int) -> None:
+    for v in bm.verts:
+        if v[part_layer] == 0:
+            v[part_layer] = part_id
+
+
+def smooth_step01(val: float, edge0: float, edge1: float) -> float:
+    if edge1 <= edge0:
+        return 1.0 if val >= edge0 else 0.0
+    t = (val - edge0) / (edge1 - edge0)
+    return max(0.0, min(1.0, t))
+
+
+def add_tube_z(bm, mat_index: int, center_xy, z_rings, segs: int = 10, smooth: bool = False) -> None:
+    cx, cy = center_xy
+    rings = []
+    for z, rx, ry in z_rings:
+        rings.append([
+            (cx + math.cos(2.0 * math.pi * i / segs) * rx,
+             cy + math.sin(2.0 * math.pi * i / segs) * ry,
+             z)
+            for i in range(segs)
+        ])
+    add_loft(bm, mat_index, rings, closed_caps=True, smooth=smooth)
+
+
+def add_tube_x(bm, mat_index: int, sign_x: float, x_rings, segs: int = 8, smooth: bool = False) -> None:
+    rings = []
+    for ax, ry, rz, z_center in x_rings:
+        x = sign_x * ax
+        ring = [
+            (x, math.cos(2.0 * math.pi * i / segs) * ry, z_center + math.sin(2.0 * math.pi * i / segs) * rz)
+            for i in range(segs)
+        ]
+        rings.append(ring if sign_x > 0 else list(reversed(ring)))
+    add_loft(bm, mat_index, rings, closed_caps=True, smooth=smooth)
+
+
+def compute_bone_weights(part_id: int, x: float, z: float) -> dict:
+    if part_id == PART_HEAD:
+        return {"Head": 1.0}
+    if part_id == PART_NECK:
+        if z < 1.40:
+            t = smooth_step01(z, 1.35, 1.40)
+            return {"Chest": 1.0 - t, "Neck": t}
+        t = smooth_step01(z, 1.43, 1.48)
+        return {"Neck": 1.0 - t, "Head": t}
+    if part_id == PART_TORSO:
+        if z < 1.00:
+            t = smooth_step01(z, 0.86, 1.00)
+            return {"Hips": 1.0 - t, "Spine": t}
+        if z < 1.20:
+            t = smooth_step01(z, 1.06, 1.20)
+            return {"Spine": 1.0 - t, "Chest": t}
+        return {"Chest": 1.0}
+    if part_id == PART_SASH:
+        t = smooth_step01(z, 0.86, 1.06)
+        return {"Hips": 1.0 - t, "Spine": t}
+    if part_id in (PART_LEG_L, PART_LEG_R):
+        side = "Left" if part_id == PART_LEG_L else "Right"
+        if z <= 0.14:
+            t = smooth_step01(z, 0.06, 0.14)
+            return {f"{side}Foot": 1.0 - t, f"{side}LowerLeg": t}
+        if z < 0.42:
+            return {f"{side}LowerLeg": 1.0}
+        if z <= 0.54:
+            t = smooth_step01(z, 0.42, 0.54)
+            return {f"{side}LowerLeg": 1.0 - t, f"{side}UpperLeg": t}
+        if z < 0.82:
+            return {f"{side}UpperLeg": 1.0}
+        t = smooth_step01(z, 0.82, 0.92)
+        return {f"{side}UpperLeg": 1.0 - t, "Hips": t}
+    if part_id in (PART_ARM_L, PART_ARM_R):
+        side = "Left" if part_id == PART_ARM_L else "Right"
+        ax = abs(x)
+        if ax < 0.14:
+            t = smooth_step01(ax, 0.08, 0.14)
+            return {"Chest": 1.0 - t, f"{side}Shoulder": t}
+        if ax <= 0.24:
+            t = smooth_step01(ax, 0.14, 0.24)
+            return {f"{side}Shoulder": 1.0 - t, f"{side}UpperArm": t}
+        if ax < 0.40:
+            return {f"{side}UpperArm": 1.0}
+        if ax <= 0.48:
+            t = smooth_step01(ax, 0.40, 0.48)
+            return {f"{side}UpperArm": 1.0 - t, f"{side}LowerArm": t}
+        if ax < 0.65:
+            return {f"{side}LowerArm": 1.0}
+        if ax <= 0.70:
+            t = smooth_step01(ax, 0.65, 0.70)
+            return {f"{side}LowerArm": 1.0 - t, f"{side}Hand": t}
+        return {f"{side}Hand": 1.0}
+    return {"Hips": 1.0}
+
+
+def finalize_rigged_character(bm, part_layer, mat_list: list, mats: dict, name: str, target_height: float):
+    # Read per-vertex part IDs & canonical coords before bm.to_mesh().
+    bm.verts.ensure_lookup_table()
+    vert_parts = [v[part_layer] for v in bm.verts]
+    vert_coords = [(v.co.x, v.co.z) for v in bm.verts]
+    min_z = min(v.co.z for v in bm.verts)
+    max_z = max(v.co.z for v in bm.verts)
+    cur_h = max(max_z - min_z, 1e-5)
+    scale = target_height / cur_h
+
+    for v in bm.verts:
+        v.co.x *= scale
+        v.co.y *= scale
+        v.co.z = (v.co.z - min_z) * scale
+
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    mesh = bpy.data.meshes.new(name + "_Mesh")
+    bm.to_mesh(mesh)
+    bm.free()
+    for m_name in mat_list:
+        mesh.materials.append(mats[m_name])
+
+    mesh_obj = bpy.data.objects.new(name, mesh)
+    bpy.context.collection.objects.link(mesh_obj)
+
+    arm_data = bpy.data.armatures.new(name + "_ArmatureData")
+    arm_obj = bpy.data.objects.new(name + "_Rig", arm_data)
+    bpy.context.collection.objects.link(arm_obj)
+    bpy.ops.object.select_all(action="DESELECT")
+    arm_obj.select_set(True)
+    bpy.context.view_layer.objects.active = arm_obj
+    bpy.ops.object.mode_set(mode="EDIT")
+
+    edit_bones = {}
+    for bone_name, head, tail, parent_name in HUMAN_BONES_175:
+        eb = arm_data.edit_bones.new(bone_name)
+        eb.head = (head[0] * scale, head[1] * scale, (head[2] - min_z) * scale)
+        eb.tail = (tail[0] * scale, tail[1] * scale, (tail[2] - min_z) * scale)
+        eb.use_deform = True
+        if parent_name:
+            eb.parent = edit_bones[parent_name]
+            eb.use_connect = False
+        edit_bones[bone_name] = eb
+
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+    groups = {bname: mesh_obj.vertex_groups.new(name=bname) for bname, _, _, _ in HUMAN_BONES_175}
+    for v_idx, (pid, (cx, cz)) in enumerate(zip(vert_parts, vert_coords)):
+        weights = compute_bone_weights(pid, cx, cz)
+        total = sum(w for w in weights.values() if w > 1e-5)
+        if total <= 0.0:
+            raise RuntimeError(f"[{name}] Vertex {v_idx} produced zero weight (part={pid}).")
+        for bname, w in weights.items():
+            if w > 1e-5:
+                groups[bname].add([v_idx], w / total, "REPLACE")
+
+    unweighted = 0
+    for v in mesh.vertices:
+        if sum(g.weight for g in v.groups) <= 1e-5:
+            unweighted += 1
+    if unweighted > 0:
+        raise RuntimeError(f"[{name}] Found {unweighted} unweighted vertices.")
+
+    mesh_obj.parent = arm_obj
+    mod = mesh_obj.modifiers.new(name="Armature", type="ARMATURE")
+    mod.object = arm_obj
+    print(f"[GEN] Rigged {name}: {len(HUMAN_BONES_175)} bones, {len(mesh.vertices)} verts, unweighted={unweighted}, scale={scale:.4f}")
+    return arm_obj, mesh_obj
+
+
 def build_samurai_player(mats: dict):
     bm, mat_list, mi, name = create_mesh_builder("Samurai_Player", mats)
-    # Feet (Tabi / Waraji) strictly resting on Z = 0.
-    for sx in (-0.115, 0.115):
-        add_box(bm, mi["Mat_Ink_RicePaper"], (0.095, 0.22, 0.065), (sx, -0.04, 0.0325), bevel=0.008)
-        add_cone(bm, mi["Mat_Ink_Black"], 0.055, 0.062, 0.22, 8, (sx, 0.0, 0.17), smooth=False)
+    part_layer = bm.verts.layers.int.new("part_id")
 
-    # Pleated wide Hakama trousers (Z: 0.18 -> 0.90).
-    for sx in (-0.125, 0.125):
-        add_cone(bm, mi["Mat_Ink_Black"], 0.155, 0.115, 0.72, 8, (sx, 0.0, 0.54), scale=(1.05, 1.25, 1.0), smooth=False)
-    add_cone(bm, mi["Mat_Ink_Black"], 0.24, 0.18, 0.26, 10, (0, 0, 0.84), scale=(1.15, 0.86, 1.0), smooth=False)
+    # Feet (Tabi / Waraji) strictly resting on Z = 0 + multi-ring pleated Hakama trousers.
+    for sx, pid in ((0.11, PART_LEG_L), (-0.11, PART_LEG_R)):
+        add_box(bm, mi["Mat_Ink_RicePaper"], (0.095, 0.22, 0.065), (sx, -0.04, 0.0325), bevel=0.008)
+        add_tube_z(bm, mi["Mat_Ink_Black"], (sx, 0.0), [
+            (0.06, 0.052, 0.058),
+            (0.18, 0.062, 0.068),
+            (0.24, 0.125, 0.145),
+            (0.36, 0.120, 0.142),
+            (0.45, 0.112, 0.132),
+            (0.51, 0.112, 0.132),
+            (0.62, 0.118, 0.136),
+            (0.76, 0.126, 0.142),
+            (0.88, 0.130, 0.145),
+        ], segs=8, smooth=False)
+        tag_untagged(bm, part_layer, pid)
+
+    # Multi-ring torso: hip wrap -> waist -> chest -> shoulders (Z: 0.86 -> 1.38).
+    add_tube_z(bm, mi["Mat_Ink_Black"], (0.0, 0.0), [
+        (0.78, 0.23, 0.17),
+        (0.88, 0.21, 0.16),
+        (0.95, 0.195, 0.155),
+    ], segs=10, smooth=False)
+    add_tube_z(bm, mi["Mat_Ink_DarkTeal"], (0.0, 0.0), [
+        (0.96, 0.20, 0.155),
+        (1.06, 0.21, 0.162),
+        (1.16, 0.22, 0.170),
+        (1.26, 0.235, 0.180),
+        (1.36, 0.225, 0.172),
+    ], segs=10, smooth=False)
+    add_box(bm, mi["Mat_Ink_RicePaper"], (0.14, 0.08, 0.20), (0, -0.148, 1.26), rot=(0.08, 0, 0), bevel=0.008)
+    tag_untagged(bm, part_layer, PART_TORSO)
 
     # Obi sash & subtle gold buckle.
-    add_cone(bm, mi["Mat_Ink_Black"], 0.20, 0.195, 0.14, 10, (0, 0, 0.96), scale=(1.15, 0.84, 1.0), smooth=False)
-    add_box(bm, mi["Mat_Ink_GoldTrim"], (0.09, 0.04, 0.065), (0, -0.168, 0.96), bevel=0.006)
+    add_tube_z(bm, mi["Mat_Ink_Black"], (0.0, 0.0), [
+        (0.89, 0.215, 0.168),
+        (0.96, 0.212, 0.166),
+        (1.03, 0.208, 0.164),
+    ], segs=10, smooth=False)
+    add_box(bm, mi["Mat_Ink_GoldTrim"], (0.09, 0.04, 0.065), (0, -0.175, 0.96), bevel=0.006)
+    tag_untagged(bm, part_layer, PART_SASH)
 
-    # Dark-teal Haori coat torso & crisp rice-paper inner collar (Z: 0.96 -> 1.38).
-    add_cone(bm, mi["Mat_Ink_DarkTeal"], 0.21, 0.245, 0.42, 10, (0, 0, 1.18), scale=(1.18, 0.82, 1.0), smooth=False)
-    add_box(bm, mi["Mat_Ink_RicePaper"], (0.14, 0.08, 0.22), (0, -0.145, 1.27), rot=(0.12, 0, 0), bevel=0.008)
-    # Shoulder flares & wide Haori sleeves.
-    for sx in (-1.0, 1.0):
-        add_box(bm, mi["Mat_Ink_DarkTeal"], (0.18, 0.24, 0.34), (sx * 0.275, 0.0, 1.16), rot=(0.08, sx * -0.20, 0), bevel=0.015)
-        add_box(bm, mi["Mat_Ink_Black"], (0.09, 0.10, 0.16), (sx * 0.31, -0.06, 0.95), rot=(0.25, 0, 0), bevel=0.01)
+    # Horizontal T-Pose arms along ±X at Z = 1.32 (wide Haori sleeves, bracers, hands).
+    for sx, pid in ((1.0, PART_ARM_L), (-1.0, PART_ARM_R)):
+        add_tube_x(bm, mi["Mat_Ink_DarkTeal"], sx, [
+            (0.16, 0.11, 0.11, 1.30),
+            (0.24, 0.12, 0.135, 1.27),
+            (0.36, 0.115, 0.145, 1.26),
+            (0.44, 0.095, 0.115, 1.28),
+        ], segs=8, smooth=False)
+        add_tube_x(bm, mi["Mat_Ink_Black"], sx, [
+            (0.44, 0.056, 0.056, 1.32),
+            (0.56, 0.048, 0.048, 1.32),
+            (0.68, 0.042, 0.042, 1.32),
+        ], segs=8, smooth=False)
+        add_box(bm, mi["Mat_Ink_RicePaper"], (0.105, 0.070, 0.056), (sx * 0.73, 0.0, 1.32), bevel=0.008)
+        tag_untagged(bm, part_layer, pid)
 
-    # Neck, masked head & hair knot.
-    add_cone(bm, mi["Mat_Ink_Black"], 0.065, 0.058, 0.11, 8, (0, 0, 1.42), smooth=False)
+    # Neck.
+    add_cone(bm, mi["Mat_Ink_Black"], 0.065, 0.058, 0.11, 8, (0, 0, 1.40), smooth=False)
+    tag_untagged(bm, part_layer, PART_NECK)
+
+    # Head, dark cloth mask & woven bamboo Kasa hat topping cleanly at Z = 1.75m.
     add_cone(bm, mi["Mat_Ink_RicePaper"], 0.088, 0.095, 0.18, 10, (0, -0.01, 1.54), scale=(0.95, 1.08, 1.0), smooth=True)
-    # Dark cloth mask covering lower face + headband.
     add_cone(bm, mi["Mat_Ink_Black"], 0.096, 0.094, 0.10, 10, (0, -0.016, 1.50), scale=(0.98, 1.12, 1.0), smooth=False)
-
-    # Curved woven bamboo Kasa hat topping cleanly at Z = 1.75m.
     add_kasa_hat(bm, mi["Mat_Ink_BambooWood"], mi["Mat_Ink_Black"], z_rim=1.56, radius=0.35, height=0.17, segs=16)
-    obj = finalize_object(bm, mat_list, mats, name)
-    return normalize_height_to(obj, 1.75)
+    tag_untagged(bm, part_layer, PART_HEAD)
+
+    return finalize_rigged_character(bm, part_layer, mat_list, mats, name, 1.75)
 
 
 def build_ronin_enemy(mats: dict):
     bm, mat_list, mi, name = create_mesh_builder("Ronin_Enemy", mats)
-    # Heavier wider stance resting on Z = 0.
-    for sx in (-0.145, 0.145):
-        add_box(bm, mi["Mat_Ink_Black"], (0.11, 0.24, 0.07), (sx, -0.04, 0.035), bevel=0.008)
-        add_cone(bm, mi["Mat_Ink_Black"], 0.065, 0.072, 0.24, 8, (sx, 0.0, 0.18), smooth=False)
+    part_layer = bm.verts.layers.int.new("part_id")
 
-    for sx in (-0.15, 0.15):
-        add_cone(bm, mi["Mat_Ink_Black"], 0.18, 0.13, 0.74, 8, (sx, 0.0, 0.55), scale=(1.08, 1.25, 1.0), smooth=False)
-    add_cone(bm, mi["Mat_Ink_Black"], 0.27, 0.21, 0.28, 10, (0, 0, 0.86), scale=(1.18, 0.88, 1.0), smooth=False)
+    # Canonical 1.75m proportions (heavier shoulders/hat/sash), then uniformly scaled to 1.80m.
+    for sx, pid in ((0.11, PART_LEG_L), (-0.11, PART_LEG_R)):
+        add_box(bm, mi["Mat_Ink_Black"], (0.108, 0.235, 0.070), (sx, -0.04, 0.035), bevel=0.008)
+        add_tube_z(bm, mi["Mat_Ink_Black"], (sx, 0.0), [
+            (0.06, 0.062, 0.066),
+            (0.18, 0.072, 0.078),
+            (0.24, 0.140, 0.158),
+            (0.36, 0.136, 0.154),
+            (0.45, 0.126, 0.142),
+            (0.51, 0.126, 0.142),
+            (0.62, 0.134, 0.148),
+            (0.76, 0.142, 0.156),
+            (0.88, 0.146, 0.158),
+        ], segs=8, smooth=False)
+        tag_untagged(bm, part_layer, pid)
+
+    # Broad Ronin torso & tattered cloak shoulder mantle.
+    add_tube_z(bm, mi["Mat_Ink_Black"], (0.0, 0.0), [
+        (0.78, 0.25, 0.185),
+        (0.88, 0.23, 0.175),
+        (0.95, 0.215, 0.170),
+        (1.06, 0.23, 0.178),
+        (1.16, 0.245, 0.188),
+        (1.26, 0.265, 0.198),
+        (1.36, 0.250, 0.190),
+    ], segs=10, smooth=False)
+    add_cone(bm, mi["Mat_Ink_Black"], 0.30, 0.23, 0.18, 10, (0, 0.02, 1.31), scale=(1.12, 0.88, 1.0), smooth=False)
+    tag_untagged(bm, part_layer, PART_TORSO)
 
     # Bold vermilion Obi & dramatic rear sash tails.
-    add_cone(bm, mi["Mat_Ink_Vermilion"], 0.22, 0.215, 0.15, 10, (0, 0, 0.99), scale=(1.18, 0.88, 1.0), smooth=False)
+    add_tube_z(bm, mi["Mat_Ink_Vermilion"], (0.0, 0.0), [
+        (0.89, 0.238, 0.182),
+        (0.96, 0.235, 0.180),
+        (1.03, 0.232, 0.178),
+    ], segs=10, smooth=False)
     for sx, ang in ((-0.07, 0.20), (0.08, -0.14)):
-        add_box(bm, mi["Mat_Ink_Vermilion"], (0.075, 0.025, 0.44), (sx, 0.22, 0.78), rot=(0.24, ang, 0), bevel=0.004)
+        add_box(bm, mi["Mat_Ink_Vermilion"], (0.075, 0.025, 0.42), (sx, 0.21, 0.77), rot=(0.24, ang, 0), bevel=0.004)
+    tag_untagged(bm, part_layer, PART_SASH)
 
-    # Broad tattered Ronin cloak/haori shoulders.
-    add_cone(bm, mi["Mat_Ink_Black"], 0.24, 0.29, 0.44, 10, (0, 0, 1.21), scale=(1.22, 0.88, 1.0), smooth=False)
-    add_cone(bm, mi["Mat_Ink_Black"], 0.34, 0.25, 0.22, 10, (0, 0.02, 1.33), scale=(1.22, 0.92, 1.0), smooth=False)
-    for sx in (-1.0, 1.0):
-        add_box(bm, mi["Mat_Ink_Black"], (0.20, 0.26, 0.38), (sx * 0.31, 0.0, 1.15), rot=(0.08, sx * -0.24, 0), bevel=0.015)
+    # Horizontal T-Pose arms along ±X at Z = 1.32.
+    for sx, pid in ((1.0, PART_ARM_L), (-1.0, PART_ARM_R)):
+        add_tube_x(bm, mi["Mat_Ink_Black"], sx, [
+            (0.16, 0.125, 0.12, 1.30),
+            (0.24, 0.135, 0.15, 1.26),
+            (0.36, 0.130, 0.16, 1.25),
+            (0.44, 0.105, 0.125, 1.28),
+        ], segs=8, smooth=False)
+        add_tube_x(bm, mi["Mat_Ink_Black"], sx, [
+            (0.44, 0.062, 0.062, 1.32),
+            (0.56, 0.054, 0.054, 1.32),
+            (0.68, 0.048, 0.048, 1.32),
+        ], segs=8, smooth=False)
+        add_box(bm, mi["Mat_Ink_Black"], (0.11, 0.076, 0.060), (sx * 0.73, 0.0, 1.32), bevel=0.008)
+        tag_untagged(bm, part_layer, pid)
 
-    # Head & face shadow.
+    add_cone(bm, mi["Mat_Ink_Black"], 0.072, 0.064, 0.11, 8, (0, 0, 1.40), smooth=False)
+    tag_untagged(bm, part_layer, PART_NECK)
+
     add_cone(bm, mi["Mat_Ink_Black"], 0.092, 0.096, 0.20, 10, (0, -0.01, 1.54), smooth=False)
+    add_kasa_hat(bm, mi["Mat_Ink_BambooGreen"], mi["Mat_Ink_Black"], z_rim=1.56, radius=0.40, height=0.18, segs=16, notch_back=True)
+    tag_untagged(bm, part_layer, PART_HEAD)
 
-    # Extra-wide notched bamboo-green Ronin hat (diameter 0.82m), topping cleanly at Z = 1.80m.
-    add_kasa_hat(bm, mi["Mat_Ink_BambooGreen"], mi["Mat_Ink_Black"], z_rim=1.59, radius=0.41, height=0.19, segs=16, notch_back=True)
-    obj = finalize_object(bm, mat_list, mats, name)
-    return normalize_height_to(obj, 1.80)
+    return finalize_rigged_character(bm, part_layer, mat_list, mats, name, 1.80)
 
 
 def build_curved_blade(bm, mat_blade: int, y_start: float, y_end: float, width: float, thickness: float, curve: float, segs: int = 8) -> None:
@@ -452,13 +727,44 @@ def export_fbx_and_copy(obj) -> None:
     print(f"[GEN] Exported {obj.name}.fbx -> {dst} ({fbx_path.stat().st_size} bytes)")
 
 
+def export_rigged_fbx_and_copy(arm_obj, mesh_obj) -> None:
+    EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
+    fbx_path = EXPORTS_DIR / f"{mesh_obj.name}.fbx"
+    bpy.ops.object.select_all(action="DESELECT")
+    arm_obj.select_set(True)
+    mesh_obj.select_set(True)
+    bpy.context.view_layer.objects.active = arm_obj
+    bpy.ops.export_scene.fbx(
+        filepath=str(fbx_path),
+        use_selection=True,
+        apply_scale_options="FBX_SCALE_ALL",
+        axis_forward="-Z",
+        axis_up="Y",
+        bake_space_transform=False,
+        object_types={"ARMATURE", "MESH"},
+        use_mesh_modifiers=True,
+        use_armature_deform_only=True,
+        add_leaf_bones=False,
+        armature_nodetype="NULL",
+        primary_bone_axis="Y",
+        secondary_bone_axis="X",
+        bake_anim=False,
+    )
+    sub = EXPORT_DEST[mesh_obj.name]
+    unity_dir = UNITY_ART / sub
+    unity_dir.mkdir(parents=True, exist_ok=True)
+    dst = unity_dir / f"{mesh_obj.name}.fbx"
+    shutil.copy2(fbx_path, dst)
+    print(f"[GEN] Exported rigged {mesh_obj.name}.fbx -> {dst} ({fbx_path.stat().st_size} bytes)")
+
+
 def main() -> None:
     clear_scene()
     mats = build_materials()
 
-    assets = [
-        build_samurai_player(mats),
-        build_ronin_enemy(mats),
+    player_rig, player_mesh = build_samurai_player(mats)
+    ronin_rig, ronin_mesh = build_ronin_enemy(mats)
+    static_assets = [
         build_weapon_katana(mats),
         build_weapon_odachi(mats),
         build_weapon_sheath(mats),
@@ -468,17 +774,21 @@ def main() -> None:
         build_bamboo_canopy(mats),
     ]
 
-    for obj in assets:
+    export_rigged_fbx_and_copy(player_rig, player_mesh)
+    export_rigged_fbx_and_copy(ronin_rig, ronin_mesh)
+    for obj in static_assets:
         export_fbx_and_copy(obj)
 
     # Arrange gallery along X-axis in the saved .blend file for visual inspection.
-    offsets = [-8.0, -6.2, -4.6, -3.9, -3.2, 1.5, 6.2, 8.2, 10.2]
-    for obj, x in zip(assets, offsets):
+    player_rig.location = (-8.0, 0.0, 0.0)
+    ronin_rig.location = (-6.2, 0.0, 0.0)
+    offsets = [-4.6, -3.9, -3.2, 1.5, 6.2, 8.2, 10.2]
+    for obj, x in zip(static_assets, offsets):
         obj.location = (x, 0.0, 0.0)
 
     BLEND_OUT.parent.mkdir(parents=True, exist_ok=True)
     bpy.ops.wm.save_as_mainfile(filepath=str(BLEND_OUT))
-    print(f"[GEN] Saved {BLEND_OUT} with {len(assets)} assets.")
+    print(f"[GEN] Saved {BLEND_OUT} with 2 rigged characters and {len(static_assets)} static assets.")
 
 
 if __name__ == "__main__":

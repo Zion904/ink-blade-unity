@@ -62,6 +62,9 @@ namespace InkBlade.Character
         public string StateName => _isCombatOverrideActive ? "Combat" : _state.ToString();
         public string LastAction => _lastAction;
         public bool IsGrounded => _controller != null && _controller.isGrounded;
+        public Vector2 LocalMoveSpeedNormalized { get; private set; }
+        public bool IsDashing => _state == MotorState.DashStartup || _state == MotorState.DashActive;
+        public bool IsLockedOn => lockOnController != null && lockOnController.IsLocked;
 
         public event Action<int, bool> OnCombatLogicTick;
 
@@ -102,6 +105,7 @@ namespace InkBlade.Character
             _coyoteFrames = CoyoteMaxFrames;
             _isCombatOverrideActive = false;
             _combatHorizontalVelocity = Vector3.zero;
+            LocalMoveSpeedNormalized = Vector2.zero;
             _clock.Reset();
             _inputBuffer.Clear();
             _attackTracker.Reset();
@@ -332,6 +336,12 @@ namespace InkBlade.Character
             {
                 _verticalVelocity += Gravity * dt;
             }
+
+            var maxSpd = isLocked ? LockMoveSpeed : FreeMoveSpeed;
+            var localX = Mathf.Clamp(Vector3.Dot(horizontalVelocity, transform.right) / maxSpd, -1f, 1f);
+            var localZ = Mathf.Clamp(Vector3.Dot(horizontalVelocity, transform.forward) / maxSpd, -1f, 1f);
+            var animBlend = 1f - Mathf.Exp(-14f * dt);
+            LocalMoveSpeedNormalized = Vector2.Lerp(LocalMoveSpeedNormalized, new Vector2(localX, localZ), animBlend);
 
             var horizontalDelta = ClampHorizontalDeltaToRadius(
                 transform.position,

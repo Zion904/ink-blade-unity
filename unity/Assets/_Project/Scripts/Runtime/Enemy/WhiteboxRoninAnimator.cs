@@ -8,8 +8,24 @@ namespace InkBlade.Enemy
         private const float BurstDuration = 0.36f;
         private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
         private static readonly int ColorId = Shader.PropertyToID("_Color");
+        private static readonly int MoveXId = Animator.StringToHash("MoveX");
+        private static readonly int MoveZId = Animator.StringToHash("MoveZ");
+        private static readonly int SpeedId = Animator.StringToHash("Speed");
+        private static readonly int IsDeadId = Animator.StringToHash("IsDead");
+
+        private static readonly int StateLocomotion = Animator.StringToHash("Locomotion");
+        private static readonly int StateCombo1 = Animator.StringToHash("Combo_2_Hit1");
+        private static readonly int StateCombo2 = Animator.StringToHash("Combo_2_Hit2");
+        private static readonly int StateDelayedHeavy = Animator.StringToHash("DelayedHeavy");
+        private static readonly int StatePerilousThrust = Animator.StringToHash("Perilous_Thrust");
+        private static readonly int StatePerilousSweep = Animator.StringToHash("Perilous_Sweep");
+        private static readonly int StateStagger = Animator.StringToHash("Stagger");
+        private static readonly int StatePostureBroken = Animator.StringToHash("PostureBroken");
+        private static readonly int StateDefeatedFrozen = Animator.StringToHash("DefeatedFrozen");
+        private static readonly int StateDefeatedDead = Animator.StringToHash("DefeatedDead");
 
         [SerializeField] private Transform visualRoot;
+        [SerializeField] private Animator characterAnimator;
         [SerializeField] private Transform weaponSocket;
         [SerializeField] private TrailRenderer bladeTrail;
         [SerializeField] private Transform heavyGlint;
@@ -31,6 +47,15 @@ namespace InkBlade.Enemy
         private bool _hasTalisman;
         private bool _isPostureBroken;
         private bool _isHitstop;
+        private Vector2 _localMove;
+        private int _lastStateHash;
+
+        private bool HasValidHumanoidAnimator =>
+            characterAnimator != null &&
+            characterAnimator.runtimeAnimatorController != null &&
+            characterAnimator.avatar != null &&
+            characterAnimator.avatar.isHuman &&
+            characterAnimator.avatar.isValid;
 
         public void Configure(
             Transform visual,
@@ -39,7 +64,8 @@ namespace InkBlade.Enemy
             Transform glint,
             Transform seal,
             Transform ring,
-            Transform deathblowDot)
+            Transform deathblowDot,
+            Animator animator = null)
         {
             visualRoot = visual;
             weaponSocket = weapon;
@@ -48,11 +74,21 @@ namespace InkBlade.Enemy
             talismanSeal = seal;
             detonateRing = ring;
             deathblowMarker = deathblowDot;
+            characterAnimator = animator;
+        }
+
+        public void SetLocomotion(Vector2 localMove)
+        {
+            _localMove = localMove;
         }
 
         private void Awake()
         {
             if (visualRoot == null) visualRoot = transform.Find("Visual");
+            if (characterAnimator == null && visualRoot != null)
+            {
+                characterAnimator = visualRoot.GetComponentInChildren<Animator>(true);
+            }
             if (weaponSocket == null) weaponSocket = transform.Find("Hand_R_Weapon");
 
             if (visualRoot != null)
@@ -103,6 +139,12 @@ namespace InkBlade.Enemy
         {
             UpdateBurstRing(Time.unscaledDeltaTime);
             UpdateMarkers();
+
+            if (HasValidHumanoidAnimator)
+            {
+                UpdateHumanoidAnimator();
+                return;
+            }
 
             if (_isHitstop)
             {
@@ -176,6 +218,71 @@ namespace InkBlade.Enemy
             {
                 bladeTrail.emitting = trailActive;
             }
+        }
+
+        private void UpdateHumanoidAnimator()
+        {
+            if (visualRoot != null)
+            {
+                visualRoot.localPosition = _restVisualPos;
+                visualRoot.localRotation = _restVisualRot;
+            }
+
+            if (_isHitstop)
+            {
+                characterAnimator.speed = 0f;
+                return;
+            }
+
+            characterAnimator.speed = 1f;
+            characterAnimator.SetFloat(MoveXId, _localMove.x);
+            characterAnimator.SetFloat(MoveZId, _localMove.y);
+            characterAnimator.SetFloat(SpeedId, _localMove.magnitude);
+            characterAnimator.SetBool(IsDeadId, _state == RoninState.DefeatedDead);
+
+            var targetHash = ResolveRoninStateHash();
+            if (targetHash != _lastStateHash)
+            {
+                characterAnimator.CrossFadeInFixedTime(targetHash, 0.06f, 0, 0f);
+                _lastStateHash = targetHash;
+            }
+
+            var glintActive = _state == RoninState.Attack && _move == RoninMoveId.DelayedHeavy && _moveFrame >= 24 && _moveFrame <= 38;
+            if (heavyGlint != null && heavyGlint.gameObject.activeSelf != glintActive)
+            {
+                heavyGlint.gameObject.SetActive(glintActive);
+            }
+
+            var trailActive = _state == RoninState.Attack && (
+                (_move == RoninMoveId.Combo_2 && ((_moveFrame >= 19 && _moveFrame <= 22) || (_moveFrame >= 37 && _moveFrame <= 40))) ||
+                (_move == RoninMoveId.DelayedHeavy && _moveFrame >= 39 && _moveFrame <= 43) ||
+                (_move == RoninMoveId.Perilous_Thrust && _moveFrame >= 25 && _moveFrame <= 30) ||
+                (_move == RoninMoveId.Perilous_Sweep && _moveFrame >= 27 && _moveFrame <= 32));
+            if (bladeTrail != null && bladeTrail.emitting != trailActive)
+            {
+                bladeTrail.emitting = trailActive;
+            }
+        }
+
+        private int ResolveRoninStateHash()
+        {
+            switch (_state)
+            {
+                case RoninState.DefeatedDead: return StateDefeatedDead;
+                case RoninState.DefeatedFrozen: return StateDefeatedFrozen;
+                case RoninState.PostureBroken: return StatePostureBroken;
+                case RoninState.Staggered: return StateStagger;
+                case RoninState.Attack:
+                    switch (_move)
+                    {
+                        case RoninMoveId.Combo_2: return _moveFrame <= 22 ? StateCombo1 : StateCombo2;
+                        case RoninMoveId.DelayedHeavy: return StateDelayedHeavy;
+                        case RoninMoveId.Perilous_Thrust: return StatePerilousThrust;
+                        case RoninMoveId.Perilous_Sweep: return StatePerilousSweep;
+                    }
+                    break;
+            }
+            return StateLocomotion;
         }
 
         private void EvaluateAttackPose(

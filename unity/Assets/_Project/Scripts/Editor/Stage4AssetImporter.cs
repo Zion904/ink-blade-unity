@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using UnityEditor;
 using UnityEngine;
 
@@ -37,11 +38,17 @@ namespace InkBlade.Editor
             ("Mat_Ink_LanternGlow", "#F5E7C2", 0.50f, 0.00f, true)
         };
 
+        private static bool IsCharacterFbx(string path)
+        {
+            return path != null &&
+                   path.StartsWith("Assets/_Project/Art/Characters/", StringComparison.OrdinalIgnoreCase);
+        }
+
         private static bool IsTargetFbx(string path)
         {
             return path != null &&
                    path.EndsWith(".fbx", StringComparison.OrdinalIgnoreCase) &&
-                   (path.StartsWith("Assets/_Project/Art/Characters/", StringComparison.OrdinalIgnoreCase) ||
+                   (IsCharacterFbx(path) ||
                     path.StartsWith("Assets/_Project/Art/Weapons/", StringComparison.OrdinalIgnoreCase) ||
                     path.StartsWith("Assets/_Project/Art/Environment/", StringComparison.OrdinalIgnoreCase));
         }
@@ -63,6 +70,16 @@ namespace InkBlade.Editor
             importer.meshCompression = ModelImporterMeshCompression.Off;
             importer.materialImportMode = ModelImporterMaterialImportMode.ImportStandard;
             importer.materialLocation = ModelImporterMaterialLocation.InPrefab;
+
+            if (IsCharacterFbx(assetPath))
+            {
+                importer.animationType = ModelImporterAnimationType.Human;
+                importer.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel;
+            }
+            else
+            {
+                importer.animationType = ModelImporterAnimationType.None;
+            }
         }
 
         private Material OnAssignMaterialModel(Material material, Renderer renderer)
@@ -175,6 +192,16 @@ namespace InkBlade.Editor
                 importer.materialImportMode = ModelImporterMaterialImportMode.ImportStandard;
                 importer.materialLocation = ModelImporterMaterialLocation.InPrefab;
 
+                if (IsCharacterFbx(fbxPath))
+                {
+                    importer.animationType = ModelImporterAnimationType.Human;
+                    importer.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel;
+                }
+                else
+                {
+                    importer.animationType = ModelImporterAnimationType.None;
+                }
+
                 // Explicit remap guarantees zero Standard/pink materials even on clean library import.
                 foreach (var kv in mats)
                 {
@@ -183,6 +210,34 @@ namespace InkBlade.Editor
                 }
 
                 importer.SaveAndReimport();
+
+                if (IsCharacterFbx(fbxPath))
+                {
+                    var desc = importer.humanDescription;
+                    var hasChestHuman = desc.human != null && desc.human.Any(h => h.humanName == "Chest");
+                    var hasChestSkeleton = desc.skeleton != null && desc.skeleton.Any(s => s.name == "Chest");
+                    if (!hasChestHuman && hasChestSkeleton)
+                    {
+                        var updated = (desc.human ?? Array.Empty<HumanBone>()).ToList();
+                        updated.Add(new HumanBone
+                        {
+                            humanName = "Chest",
+                            boneName = "Chest",
+                            limit = new HumanLimit { useDefaultValues = true }
+                        });
+                        desc.human = updated.ToArray();
+                        importer.humanDescription = desc;
+                        importer.SaveAndReimport();
+                    }
+
+                    var avatar = AssetDatabase.LoadAllAssetsAtPath(fbxPath)
+                        .OfType<Avatar>()
+                        .FirstOrDefault(a => a != null && a.isHuman && a.isValid);
+                    if (avatar == null || !avatar.humanDescription.human.Any(h => h.humanName == "Chest"))
+                    {
+                        throw new InvalidOperationException($"Character FBX '{fbxPath}' failed valid Humanoid Avatar + Chest verification.");
+                    }
+                }
             }
 
             Debug.Log($"[Stage4AssetImporter] Ensured {mats.Count} URP ink materials and reimported {AllFbxPaths.Length} FBX assets.");

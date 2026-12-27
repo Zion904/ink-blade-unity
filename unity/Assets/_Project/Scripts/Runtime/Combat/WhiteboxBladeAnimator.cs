@@ -8,9 +8,37 @@ namespace InkBlade.Combat
         private const float FlashDuration = 0.24f;
         private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
         private static readonly int ColorId = Shader.PropertyToID("_Color");
+        private static readonly int MoveXId = Animator.StringToHash("MoveX");
+        private static readonly int MoveZId = Animator.StringToHash("MoveZ");
+        private static readonly int SpeedId = Animator.StringToHash("Speed");
+        private static readonly int IsLockedId = Animator.StringToHash("IsLocked");
+        private static readonly int IsGroundedId = Animator.StringToHash("IsGrounded");
+        private static readonly int IsGuardingId = Animator.StringToHash("IsGuarding");
+        private static readonly int IsDeadId = Animator.StringToHash("IsDead");
+
+        private static readonly int StateLocomotion = Animator.StringToHash("Locomotion");
+        private static readonly int StateDash = Animator.StringToHash("Dash");
+        private static readonly int StateJump = Animator.StringToHash("Jump");
+        private static readonly int StateLight1 = Animator.StringToHash("Light_1");
+        private static readonly int StateLight2 = Animator.StringToHash("Light_2");
+        private static readonly int StateLight3 = Animator.StringToHash("Light_3");
+        private static readonly int StateIaiCharge = Animator.StringToHash("Iai_Charge");
+        private static readonly int StateIaiDrawSlash = Animator.StringToHash("Iai_DrawSlash");
+        private static readonly int StateGoldenCounter = Animator.StringToHash("Golden_Counter");
+        private static readonly int StateTalismanDash = Animator.StringToHash("Talisman_Dash");
+        private static readonly int StateMikiriCounter = Animator.StringToHash("Mikiri_Counter");
+        private static readonly int StateHeadStompCounter = Animator.StringToHash("HeadStomp_Counter");
+        private static readonly int StateDeathblowIssen = Animator.StringToHash("Deathblow_Issen");
+        private static readonly int StateStagger = Animator.StringToHash("Stagger");
+        private static readonly int StateDead = Animator.StringToHash("Dead");
+
+        private static readonly int StateUpperEmpty = Animator.StringToHash("Upper_Empty");
+        private static readonly int StateUpperGuard = Animator.StringToHash("Upper_Guard");
+        private static readonly int StateUpperDeflect = Animator.StringToHash("Upper_DeflectImpact");
 
         [SerializeField] private CharacterSockets sockets;
         [SerializeField] private Transform visualRoot;
+        [SerializeField] private Animator characterAnimator;
         [SerializeField] private TrailRenderer bladeTrail;
         [SerializeField] private Transform crossFlashRoot;
         [SerializeField] private Transform deflectSparkRoot;
@@ -34,25 +62,64 @@ namespace InkBlade.Combat
         private bool _isFullCharged;
         private bool _isHitstop;
         private bool _isGuarding;
+        private Vector2 _localMove;
+        private bool _isGrounded = true;
+        private bool _isDashing;
+        private bool _isLockedOn;
+        private bool _isDead;
+        private bool _isStaggered;
+        private int _lastBaseStateHash;
+        private int _lastUpperStateHash;
+        private float _upperLayerWeight;
+        private float _deflectImpactRemaining;
+
+        private bool HasValidHumanoidAnimator =>
+            characterAnimator != null &&
+            characterAnimator.runtimeAnimatorController != null &&
+            characterAnimator.avatar != null &&
+            characterAnimator.avatar.isHuman &&
+            characterAnimator.avatar.isValid;
 
         public void Configure(
             CharacterSockets characterSockets,
             Transform visual,
             TrailRenderer trail,
             Transform flashRoot,
-            Transform sparkRoot = null)
+            Transform sparkRoot = null,
+            Animator animator = null)
         {
             sockets = characterSockets;
             visualRoot = visual;
             bladeTrail = trail;
             crossFlashRoot = flashRoot;
             deflectSparkRoot = sparkRoot;
+            characterAnimator = animator;
+        }
+
+        public void SetLocomotionState(
+            Vector2 localMove,
+            bool isGrounded,
+            bool isDashing,
+            bool isLockedOn,
+            bool isDead,
+            bool isStaggered)
+        {
+            _localMove = localMove;
+            _isGrounded = isGrounded;
+            _isDashing = isDashing;
+            _isLockedOn = isLockedOn;
+            _isDead = isDead;
+            _isStaggered = isStaggered;
         }
 
         private void Awake()
         {
             if (sockets == null) sockets = GetComponent<CharacterSockets>();
             if (visualRoot == null) visualRoot = transform.Find("Visual");
+            if (characterAnimator == null && visualRoot != null)
+            {
+                characterAnimator = visualRoot.GetComponentInChildren<Animator>(true);
+            }
 
             if (visualRoot != null)
             {
@@ -123,9 +190,15 @@ namespace InkBlade.Combat
             }
         }
 
-        public void TriggerDeflectSpark()
+        public void TriggerDeflectSpark(bool playUpperDeflectImpact = true)
         {
             _deflectSparkElapsed = 0f;
+            if (playUpperDeflectImpact)
+            {
+                _deflectImpactRemaining = 0.28f;
+                // Reset cached hash so rapid consecutive deflects replay Upper_DeflectImpact.
+                _lastUpperStateHash = 0;
+            }
             if (deflectSparkRoot != null)
             {
                 deflectSparkRoot.gameObject.SetActive(true);
@@ -136,6 +209,12 @@ namespace InkBlade.Combat
         {
             UpdateBillboardFlash(ref _flashElapsed, crossFlashRoot, _flashRenderers, FlashDuration, 0.15f, 1.35f, Time.unscaledDeltaTime);
             UpdateBillboardFlash(ref _deflectSparkElapsed, deflectSparkRoot, _sparkRenderers, 0.18f, 0.25f, 1.45f, Time.unscaledDeltaTime);
+
+            if (HasValidHumanoidAnimator)
+            {
+                UpdateHumanoidAnimator(Time.deltaTime);
+                return;
+            }
 
             if (_isHitstop)
             {
@@ -222,6 +301,130 @@ namespace InkBlade.Combat
             }
 
             UpdateTrail(trailActive);
+        }
+
+        private void UpdateHumanoidAnimator(float dt)
+        {
+            if (visualRoot != null)
+            {
+                visualRoot.localPosition = _restVisualPos;
+                visualRoot.localRotation = _restVisualRot;
+            }
+
+            if (_isHitstop)
+            {
+                characterAnimator.speed = 0f;
+                return;
+            }
+
+            characterAnimator.speed = 1f;
+            if (_deflectImpactRemaining > 0f)
+            {
+                _deflectImpactRemaining = Mathf.Max(0f, _deflectImpactRemaining - dt);
+            }
+
+            characterAnimator.SetFloat(MoveXId, _localMove.x);
+            characterAnimator.SetFloat(MoveZId, _localMove.y);
+            characterAnimator.SetFloat(SpeedId, _localMove.magnitude);
+            characterAnimator.SetBool(IsLockedId, _isLockedOn);
+            characterAnimator.SetBool(IsGroundedId, _isGrounded);
+            characterAnimator.SetBool(IsGuardingId, _isGuarding && !_isDead);
+            characterAnimator.SetBool(IsDeadId, _isDead);
+
+            var targetBase = ResolvePlayerBaseStateHash();
+            if (targetBase != _lastBaseStateHash)
+            {
+                characterAnimator.CrossFadeInFixedTime(targetBase, 0.06f, 0, 0f);
+                _lastBaseStateHash = targetBase;
+            }
+
+            if (_move != MoveId.None)
+            {
+                _deflectImpactRemaining = 0f;
+            }
+
+            if (characterAnimator.layerCount > 1)
+            {
+                var wantUpper = !_isDead && _move == MoveId.None && (_isGuarding || _deflectImpactRemaining > 0f);
+                _upperLayerWeight = _move != MoveId.None
+                    ? 0f
+                    : Mathf.MoveTowards(_upperLayerWeight, wantUpper ? 1f : 0f, 10f * dt);
+                characterAnimator.SetLayerWeight(1, _upperLayerWeight);
+
+                var targetUpper = wantUpper
+                    ? (_deflectImpactRemaining > 0f ? StateUpperDeflect : StateUpperGuard)
+                    : StateUpperEmpty;
+                if (targetUpper != _lastUpperStateHash)
+                {
+                    characterAnimator.CrossFadeInFixedTime(targetUpper, 0.06f, 1, 0f);
+                    _lastUpperStateHash = targetUpper;
+                }
+            }
+
+            UpdateWeaponSheathAttachment(dt);
+
+            var trailActive = _phase == MovePhase.Active && (
+                _move == MoveId.Light_1 ||
+                _move == MoveId.Light_2 ||
+                _move == MoveId.Light_3 ||
+                _move == MoveId.Iai_DrawSlash ||
+                _move == MoveId.Golden_Counter ||
+                _move == MoveId.Mikiri_Counter ||
+                _move == MoveId.Deathblow_Issen);
+            UpdateTrail(trailActive);
+        }
+
+        private int ResolvePlayerBaseStateHash()
+        {
+            if (_isDead) return StateDead;
+            switch (_move)
+            {
+                case MoveId.Light_1: return StateLight1;
+                case MoveId.Light_2: return StateLight2;
+                case MoveId.Light_3: return StateLight3;
+                case MoveId.Iai_Charge: return StateIaiCharge;
+                case MoveId.Iai_DrawSlash: return StateIaiDrawSlash;
+                case MoveId.Golden_Counter: return StateGoldenCounter;
+                case MoveId.Talisman_Dash: return StateTalismanDash;
+                case MoveId.Mikiri_Counter: return StateMikiriCounter;
+                case MoveId.HeadStomp_Counter: return StateHeadStompCounter;
+                case MoveId.Deathblow_Issen: return StateDeathblowIssen;
+            }
+
+            if (_isStaggered) return StateStagger;
+            if (_isDashing) return StateDash;
+            if (!_isGrounded) return StateJump;
+            return StateLocomotion;
+        }
+
+        private void UpdateWeaponSheathAttachment(float dt)
+        {
+            if (sockets == null || sockets.HandRWeapon == null)
+            {
+                return;
+            }
+
+            var shouldSheathe =
+                _move == MoveId.Iai_Charge ||
+                (_move == MoveId.Iai_DrawSlash && _phase == MovePhase.Startup) ||
+                (_move == MoveId.Deathblow_Issen && (_phase == MovePhase.Startup || (_phase == MovePhase.Recovery && _phaseFrame >= 24)));
+
+            var wep = sockets.HandRWeapon;
+            if (shouldSheathe && sockets.HipLSheath != null)
+            {
+                var sheath = sockets.HipLSheath;
+                var targetPos = sheath.TransformPoint(new Vector3(0f, 0f, 0.12f));
+                var targetRot = sheath.rotation * Quaternion.Euler(0f, 180f, 0f);
+                var blend = 1f - Mathf.Exp(-24f * dt);
+                wep.position = Vector3.Lerp(wep.position, targetPos, blend);
+                wep.rotation = Quaternion.Slerp(wep.rotation, targetRot, blend);
+            }
+            else
+            {
+                var blend = 1f - Mathf.Exp(-30f * dt);
+                wep.localPosition = Vector3.Lerp(wep.localPosition, _restWeaponPos, blend);
+                wep.localRotation = Quaternion.Slerp(wep.localRotation, _restWeaponRot, blend);
+            }
         }
 
         private void visPosGuard(ref Vector3 visPos, ref Quaternion visRot, ref Vector3 wepPos, ref Quaternion wepRot)
