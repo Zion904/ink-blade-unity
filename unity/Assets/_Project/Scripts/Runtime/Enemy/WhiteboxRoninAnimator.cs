@@ -254,10 +254,10 @@ namespace InkBlade.Enemy
             }
 
             var trailActive = _state == RoninState.Attack && (
-                (_move == RoninMoveId.Combo_2 && ((_moveFrame >= 19 && _moveFrame <= 22) || (_moveFrame >= 37 && _moveFrame <= 40))) ||
-                (_move == RoninMoveId.DelayedHeavy && _moveFrame >= 39 && _moveFrame <= 43) ||
-                (_move == RoninMoveId.Perilous_Thrust && _moveFrame >= 25 && _moveFrame <= 30) ||
-                (_move == RoninMoveId.Perilous_Sweep && _moveFrame >= 27 && _moveFrame <= 32));
+                (_move == RoninMoveId.Combo_2 && ((_moveFrame >= 17 && _moveFrame <= 24) || (_moveFrame >= 35 && _moveFrame <= 42))) ||
+                (_move == RoninMoveId.DelayedHeavy && _moveFrame >= 37 && _moveFrame <= 45) ||
+                (_move == RoninMoveId.Perilous_Thrust && _moveFrame >= 23 && _moveFrame <= 32) ||
+                (_move == RoninMoveId.Perilous_Sweep && _moveFrame >= 25 && _moveFrame <= 34));
             if (bladeTrail != null && bladeTrail.emitting != trailActive)
             {
                 bladeTrail.emitting = trailActive;
@@ -452,13 +452,14 @@ namespace InkBlade.Enemy
             }
 
             var norm = _burstElapsed / BurstDuration;
-            var scale = Mathf.Lerp(0.3f, 2.8f, 1f - (1f - norm) * (1f - norm));
-            var alpha = 1f - norm;
-            detonateRing.localScale = new Vector3(scale, 0.06f, scale);
+            var ease = 1f - (1f - norm) * (1f - norm);
+            var scale = Mathf.Lerp(0.6f, 4.2f, ease);
+            var alpha = 1f - norm * norm;
+            detonateRing.localScale = new Vector3(scale, scale, 1f);
 
             if (_ringRenderers != null)
             {
-                var c = Color.Lerp(new Color(0.722f, 0.231f, 0.180f, alpha), new Color(0.12f, 0.13f, 0.15f, alpha), norm * 0.7f);
+                var c = Color.Lerp(new Color(0.82f, 0.24f, 0.16f, alpha), new Color(0.11f, 0.12f, 0.14f, alpha * 0.85f), norm * 0.65f);
                 _ringBlock.SetColor(BaseColorId, c);
                 _ringBlock.SetColor(ColorId, c);
                 for (var i = 0; i < _ringRenderers.Length; i++)

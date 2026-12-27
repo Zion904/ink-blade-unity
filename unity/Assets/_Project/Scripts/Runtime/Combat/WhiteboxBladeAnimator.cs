@@ -363,14 +363,19 @@ namespace InkBlade.Combat
 
             UpdateWeaponSheathAttachment(dt);
 
-            var trailActive = _phase == MovePhase.Active && (
+            var isSlashMove =
                 _move == MoveId.Light_1 ||
                 _move == MoveId.Light_2 ||
                 _move == MoveId.Light_3 ||
                 _move == MoveId.Iai_DrawSlash ||
                 _move == MoveId.Golden_Counter ||
-                _move == MoveId.Mikiri_Counter ||
-                _move == MoveId.Deathblow_Issen);
+                _move == MoveId.Deathblow_Issen;
+            var trailActive =
+                (_move == MoveId.Mikiri_Counter && _phase == MovePhase.Active) ||
+                (isSlashMove && (
+                    _phase == MovePhase.Active ||
+                    (_phase == MovePhase.Startup && _phaseFrame >= Mathf.Max(1, _phaseTotal - 2)) ||
+                    (_phase == MovePhase.Recovery && _phaseFrame <= 3)));
             UpdateTrail(trailActive);
         }
 
@@ -413,7 +418,7 @@ namespace InkBlade.Combat
             if (shouldSheathe && sockets.HipLSheath != null)
             {
                 var sheath = sockets.HipLSheath;
-                var targetPos = sheath.TransformPoint(new Vector3(0f, 0f, 0.12f));
+                var targetPos = sheath.TransformPoint(new Vector3(0f, 0f, 0.03f));
                 var targetRot = sheath.rotation * Quaternion.Euler(0f, 180f, 0f);
                 var blend = 1f - Mathf.Exp(-24f * dt);
                 wep.position = Vector3.Lerp(wep.position, targetPos, blend);
@@ -703,43 +708,43 @@ namespace InkBlade.Combat
                 float duration;
                 if (_move == MoveId.Deathblow_Issen)
                 {
-                    width = 1.65f;
-                    duration = 0.18f;
+                    width = 1.95f;
+                    duration = 0.28f;
                 }
                 else if (isGold)
                 {
-                    width = 1.45f;
-                    duration = 0.17f;
+                    width = 1.75f;
+                    duration = 0.24f;
                 }
                 else if (_move == MoveId.Iai_DrawSlash)
                 {
-                    width = 1.15f;
-                    duration = 0.16f;
+                    width = 1.35f;
+                    duration = 0.21f;
                 }
                 else
                 {
-                    width = 0.90f;
-                    duration = 0.14f;
+                    width = 1.15f;
+                    duration = 0.20f;
                 }
 
                 bladeTrail.widthMultiplier = width;
                 bladeTrail.time = duration;
                 var startCol = isGold
-                    ? new Color(1.0f, 0.965f, 0.84f, 0.95f)
-                    : new Color(0.92f, 0.90f, 0.85f, 0.78f);
-                var midCol = new Color(0.11f, 0.12f, 0.14f, 0.90f);
+                    ? new Color(1.0f, 0.965f, 0.84f, 0.98f)
+                    : new Color(0.94f, 0.91f, 0.85f, 0.92f);
+                var midCol = new Color(0.08f, 0.09f, 0.11f, 0.95f);
                 var grad = new Gradient();
                 grad.SetKeys(
                     new[]
                     {
                         new GradientColorKey(startCol, 0f),
-                        new GradientColorKey(midCol, 0.22f),
+                        new GradientColorKey(midCol, 0.20f),
                         new GradientColorKey(midCol, 1f)
                     },
                     new[]
                     {
                         new GradientAlphaKey(startCol.a, 0f),
-                        new GradientAlphaKey(0.80f, 0.28f),
+                        new GradientAlphaKey(0.92f, 0.35f),
                         new GradientAlphaKey(0f, 1f)
                     });
                 bladeTrail.colorGradient = grad;

@@ -39,8 +39,8 @@ namespace InkBlade.Combat
             _dummyHitHeavyClip = CreateHitThudClip("SFX_DummyHit_Heavy", 0.22f, 105f, 0.85f, 405);
             _deflectClangClip = CreateDeflectClangClip("SFX_DeflectClang", 0.34f, 505);
             _blockThudClip = CreateHitThudClip("SFX_BlockThud", 0.14f, 190f, 0.55f, 606);
-            _perilousWarnClip = CreatePerilousWarningClip("SFX_PerilousWarn", 0.42f);
-            _talismanStickClip = CreateBambooSliceClip("SFX_TalismanStick", 0.11f, 707);
+            _perilousWarnClip = CreatePerilousWarningClip("SFX_PerilousWarn", 0.58f);
+            _talismanStickClip = CreateTalismanStickClip("SFX_TalismanStick", 0.14f, 707);
             _talismanDetonateClip = CreateDetonateClip("SFX_TalismanDetonate", 0.38f, 808);
             _mikiriStompClip = CreateHitThudClip("SFX_MikiriStomp", 0.20f, 120f, 0.90f, 909);
             _issenSheathClip = CreateSheathClickClip("SFX_IssenSheath", 0.30f);
@@ -85,7 +85,8 @@ namespace InkBlade.Combat
                 filtered = Mathf.Lerp(filtered, noise, 0.12f + (1f - t) * 0.18f);
                 var freq = Mathf.Lerp(startHz, endHz, t);
                 phase += (2f * Mathf.PI * freq) / SampleRate;
-                data[i] = Mathf.Clamp((filtered * 0.85f + Mathf.Sin(phase) * 0.15f) * env * gain, -1f, 1f);
+                var bladeAir = (noise - filtered) * 0.35f * Mathf.Exp(-t * 4.5f);
+                data[i] = Mathf.Clamp((filtered * 0.72f + bladeAir + Mathf.Sin(phase) * 0.12f) * env * gain * 1.15f, -1f, 1f);
             }
 
             return BuildClip(name, data);
@@ -172,9 +173,9 @@ namespace InkBlade.Combat
                 var t = (float)i / count;
                 var time = (float)i / SampleRate;
                 var env = Mathf.Exp(-time * 18f);
-                phase += (2f * Mathf.PI * Mathf.Lerp(baseHz * 1.6f, baseHz * 0.6f, t)) / SampleRate;
-                var punch = Mathf.Sin(phase) * 0.8f;
-                var impact = (float)(rng.NextDouble() * 2.0 - 1.0) * Mathf.Exp(-time * 60f) * 0.35f;
+                phase += (2f * Mathf.PI * Mathf.Lerp(baseHz * 1.75f, baseHz * 0.48f, t)) / SampleRate;
+                var punch = Mathf.Sin(phase) * 0.82f + Mathf.Sin(phase * 0.5f) * 0.25f;
+                var impact = (float)(rng.NextDouble() * 2.0 - 1.0) * Mathf.Exp(-time * 48f) * 0.42f;
                 data[i] = Mathf.Clamp((punch + impact) * env * gain, -1f, 1f);
             }
 
@@ -204,17 +205,50 @@ namespace InkBlade.Combat
 
         private static AudioClip CreatePerilousWarningClip(string name, float duration)
         {
+            // Deep bronze temple gong inharmonic partials + airy shakuhachi breath overtone.
             var count = Mathf.CeilToInt(SampleRate * duration);
             var data = new float[count];
+            var rng = new System.Random(1207);
+            var breathLp = 0f;
             const float twoPi = 2f * Mathf.PI;
 
             for (var i = 0; i < count; i++)
             {
                 var time = (float)i / SampleRate;
-                var env = time < 0.16f ? Mathf.Exp(-time * 10f) : Mathf.Exp(-(time - 0.16f) * 8f);
-                var f = time < 0.16f ? 880f : 660f;
-                var tone = Mathf.Sin(twoPi * f * time) * 0.5f + Mathf.Sin(twoPi * f * 1.5f * time) * 0.3f;
-                data[i] = Mathf.Clamp(tone * env * 0.65f, -1f, 1f);
+                var attack = Mathf.Clamp01(time / 0.008f);
+                var gongEnv = Mathf.Exp(-time * 4.8f);
+                var gong =
+                    Mathf.Sin(twoPi * 146f * time) * 0.50f +
+                    Mathf.Sin(twoPi * 293f * time) * 0.28f * Mathf.Exp(-time * 3.0f) +
+                    Mathf.Sin(twoPi * 415f * time) * 0.22f * Mathf.Exp(-time * 6.5f) +
+                    Mathf.Sin(twoPi * 622f * time) * 0.14f * Mathf.Exp(-time * 9.5f);
+
+                var breath = (float)(rng.NextDouble() * 2.0 - 1.0);
+                breathLp = Mathf.Lerp(breathLp, breath, 0.16f);
+                var shakuEnv = Mathf.Clamp01(time / 0.04f) * Mathf.Exp(-time * 7.0f);
+                var shaku = (Mathf.Sin(twoPi * Mathf.Lerp(587f, 554f, time / duration) * time) * 0.18f + breathLp * 0.22f) * shakuEnv;
+
+                data[i] = Mathf.Clamp((gong * gongEnv + shaku) * attack * 0.82f, -1f, 1f);
+            }
+
+            return BuildClip(name, data);
+        }
+
+        private static AudioClip CreateTalismanStickClip(string name, float duration, int seed)
+        {
+            var count = Mathf.CeilToInt(SampleRate * duration);
+            var data = new float[count];
+            var rng = new System.Random(seed);
+            var prev = 0f;
+
+            for (var i = 0; i < count; i++)
+            {
+                var time = (float)i / SampleRate;
+                var noise = (float)(rng.NextDouble() * 2.0 - 1.0);
+                var slap = (noise - prev) * 0.55f * Mathf.Exp(-time * 62f);
+                prev = noise;
+                var seal = Mathf.Sin(2f * Mathf.PI * Mathf.Lerp(640f, 320f, time / duration) * time) * Mathf.Exp(-time * 24f) * 0.35f;
+                data[i] = Mathf.Clamp((slap + seal) * 0.9f, -1f, 1f);
             }
 
             return BuildClip(name, data);

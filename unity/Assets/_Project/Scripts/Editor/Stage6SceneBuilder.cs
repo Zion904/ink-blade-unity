@@ -44,6 +44,7 @@ namespace InkBlade.Editor
             public Material GoldFlash;
             public Material InkTrail;
             public Material VermilionFlash;
+            public Material InkDetonateRing;
             public Material InkBambooGreen;
             public Material PostProcess;
         }
@@ -393,6 +394,7 @@ namespace InkBlade.Editor
                 GoldFlash = GetOrCreateTransparentMaterial("Whitebox_GoldFlash", Hex("#FFF6D6"), "Universal Render Pipeline/Unlit"),
                 InkTrail = GetOrCreateInkTrailMaterial("Whitebox_InkTrail"),
                 VermilionFlash = GetOrCreateTransparentMaterial("Whitebox_VermilionFlash", Hex("#B83B2E"), "Universal Render Pipeline/Unlit"),
+                InkDetonateRing = GetOrCreateInkDetonateMaterial("Mat_Ink_DetonateRing"),
                 InkBambooGreen = bambooMat != null ? bambooMat : GetOrCreateInkLitMaterial("Mat_Ink_BambooGreen", Hex("#4A6B53"), 0.32f, 0f, 0.28f, 0f),
                 PostProcess = GetOrCreatePostProcessMaterial()
             };
@@ -468,6 +470,37 @@ namespace InkBlade.Editor
             mat.SetFloat("_BrushFreqU", 7.0f);
             mat.SetFloat("_BrushFreqV", 26.0f);
             mat.SetFloat("_DryBrushStrength", 0.65f);
+            mat.SetFloat("_Cull", 0f);
+            mat.SetOverrideTag("RenderType", "Transparent");
+            mat.renderQueue = 3000;
+            EditorUtility.SetDirty(mat);
+            return mat;
+        }
+
+        private static Material GetOrCreateInkDetonateMaterial(string name)
+        {
+            var path = $"{MaterialsDir}/{name}.mat";
+            var mat = AssetDatabase.LoadAssetAtPath<Material>(path);
+            var shader = Shader.Find("InkBlade/InkDetonateRing");
+            if (shader == null)
+            {
+                throw new InvalidOperationException("Shader 'InkBlade/InkDetonateRing' not found.");
+            }
+
+            if (mat == null)
+            {
+                mat = new Material(shader) { name = name };
+                AssetDatabase.CreateAsset(mat, path);
+            }
+            else if (mat.shader != shader)
+            {
+                mat.shader = shader;
+            }
+
+            mat.shaderKeywords = Array.Empty<string>();
+            mat.SetColor("_BaseColor", new Color(0.78f, 0.23f, 0.17f, 1f));
+            mat.SetColor("_InkColor", new Color(0.09f, 0.10f, 0.12f, 1f));
+            mat.SetColor("_VermilionColor", new Color(0.85f, 0.23f, 0.16f, 1f));
             mat.SetFloat("_Cull", 0f);
             mat.SetOverrideTag("RenderType", "Transparent");
             mat.renderQueue = 3000;
@@ -707,14 +740,33 @@ namespace InkBlade.Editor
                 col.height = height;
                 col.center = new Vector3(0f, height * 0.5f, 0f);
             }
+
+            // Outer distant bamboo grove (visual-only) for ink-wash forest depth inside 15-52m fog.
+            const int outerCount = 36;
+            for (var i = 0; i < outerCount; i++)
+            {
+                var t = (i + 0.5f) / outerCount;
+                var deg = Mathf.Lerp(14f, 346f, t);
+                var rad = deg * Mathf.Deg2Rad;
+                var radius = 17.8f + ((i * 53 % 100) / 100f) * 7.2f;
+                var height = 6.8f + ((i * 29 % 100) / 100f) * 3.8f;
+                var diamScale = 0.92f + ((i * 19 % 100) / 100f) * 0.35f;
+
+                var go = new GameObject($"BambooOuter_{i + 1:00}");
+                go.transform.SetParent(bambooRoot.transform, false);
+                go.transform.localPosition = new Vector3(Mathf.Sin(rad) * radius, 0f, Mathf.Cos(rad) * radius);
+
+                SpawnFbxVisual(models.BambooStalk, "Env_BambooStalk", go.transform, Vector3.zero, Quaternion.identity, new Vector3(diamScale, height, diamScale));
+                SpawnFbxVisual(models.BambooCanopy, "Env_BambooCanopy", go.transform, new Vector3(0f, height - 0.35f, 0f), Quaternion.Euler(0f, i * 67f, 0f), Vector3.one * 1.15f);
+            }
         }
 
         private static AnimationCurve CreateTaperedTrailCurve()
         {
             return new AnimationCurve(
-                new Keyframe(0f, 0.20f),
-                new Keyframe(0.15f, 0.24f),
-                new Keyframe(1f, 0.01f));
+                new Keyframe(0f, 0.24f),
+                new Keyframe(0.20f, 0.36f),
+                new Keyframe(1f, 0.02f));
         }
 
         private static GameObject BuildPlayerSamurai(
@@ -755,18 +807,19 @@ namespace InkBlade.Editor
             var lockAnchor = CreateEmpty("Camera_LockAnchor", player.transform, new Vector3(0f, 1.35f, 0f));
             CreateEmpty("Chest_Talisman", player.transform, new Vector3(0f, 1.18f, 0.22f));
 
-            // Mount sheath onto Hips bone in world pose so it follows crouch/run/turns naturally.
-            var sheathSocket = CreateEmpty("Hip_L_Sheath", player.transform, new Vector3(-0.22f, 0.92f, 0.06f));
-            sheathSocket.localRotation = Quaternion.Euler(-18f, 0f, 0f);
+            // Mount sheath onto Hips bone tucked snugly behind the left hip.
+            var sheathSocket = CreateEmpty("Hip_L_Sheath", player.transform, new Vector3(-0.20f, 0.94f, 0.04f));
+            sheathSocket.localRotation = Quaternion.Euler(-24f, -28f, 0f);
             sheathSocket.SetParent(hips, true);
             SpawnFbxVisual(models.Sheath, "Weapon_Sheath", sheathSocket, Vector3.zero, Quaternion.identity, Vector3.one);
 
             var flashRoot = CreateCrossFlash("CrossFlashRoot", sheathSocket, new Vector3(0f, 0f, 0.10f), mats.GoldFlash);
 
-            // Mount katana onto RightHand bone pointing cleanly along +Z (sori curve up along +Y).
+            // Mount katana in palm, angled ~32 deg outward to align with Mixamo two-handed grip away from Kasa brim.
             var weaponSocket = new GameObject("Hand_R_Weapon").transform;
             weaponSocket.position = rightHand.position + player.transform.TransformDirection(0.05f, -0.015f, 0f);
-            weaponSocket.rotation = Quaternion.LookRotation(player.transform.forward, player.transform.up);
+            var bladeDir = (player.transform.forward * 0.85f + player.transform.right * 0.52f).normalized;
+            weaponSocket.rotation = Quaternion.LookRotation(bladeDir, player.transform.up);
             weaponSocket.SetParent(rightHand, true);
             SpawnFbxVisual(models.Katana, "Weapon_Katana", weaponSocket, Vector3.zero, Quaternion.identity, Vector3.one);
             CreateEmpty("Blade_Base", weaponSocket, new Vector3(0f, 0f, 0.06f));
@@ -841,20 +894,22 @@ namespace InkBlade.Editor
             deathblowDot.GetComponent<MeshRenderer>().shadowCastingMode = ShadowCastingMode.Off;
             deathblowDot.SetActive(false);
 
-            var ring = CreatePrimitive(PrimitiveType.Cylinder, "InkDetonateRing", go.transform, mats.VermilionFlash, false);
-            ring.transform.localPosition = new Vector3(0f, 0.85f, 0f);
-            ring.transform.localScale = new Vector3(0.4f, 0.06f, 0.4f);
+            var ring = CreatePrimitive(PrimitiveType.Quad, "InkDetonateRing", go.transform, mats.InkDetonateRing, false);
+            ring.transform.localPosition = new Vector3(0f, 0.08f, 0f);
+            ring.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            ring.transform.localScale = new Vector3(0.6f, 0.6f, 1f);
             ring.GetComponent<MeshRenderer>().shadowCastingMode = ShadowCastingMode.Off;
             ring.SetActive(false);
 
-            var sheath = CreateEmpty("Hip_L_Sheath", go.transform, new Vector3(-0.26f, 0.94f, 0.05f));
-            sheath.localRotation = Quaternion.Euler(-16f, 0f, 0f);
+            var sheath = CreateEmpty("Hip_L_Sheath", go.transform, new Vector3(-0.22f, 0.96f, 0.04f));
+            sheath.localRotation = Quaternion.Euler(-26f, -42f, 0f);
             sheath.SetParent(hips, true);
             SpawnFbxVisual(models.Sheath, "Weapon_Sheath", sheath, Vector3.zero, Quaternion.identity, Vector3.one);
 
             var weapon = new GameObject("Hand_R_Weapon").transform;
             weapon.position = rightHand.position + go.transform.TransformDirection(0.05f, -0.015f, 0f);
-            weapon.rotation = Quaternion.LookRotation(go.transform.forward, go.transform.up);
+            var roninBladeDir = (go.transform.forward * 0.85f + go.transform.right * 0.52f).normalized;
+            weapon.rotation = Quaternion.LookRotation(roninBladeDir, go.transform.up);
             weapon.SetParent(rightHand, true);
             SpawnFbxVisual(models.Odachi, "Weapon_Odachi", weapon, Vector3.zero, Quaternion.identity, Vector3.one);
             CreateEmpty("Blade_Base", weapon, new Vector3(0f, 0f, 0.08f));

@@ -11,8 +11,11 @@ namespace InkBlade.Combat
     public sealed class SamuraiCombatController : MonoBehaviour
     {
         private const float DeathblowRange = 4.6f;
-        private const float IssenWhiteoutDuration = 0.22f;
-        private const float IssenWhiteoutPeak = 0.85f;
+        private const float MinCombatSeparation = 1.42f;
+        private const float IssenDashWhiteoutDuration = 0.30f;
+        private const float IssenDashWhiteoutPeak = 0.92f;
+        private const float IssenBurstWhiteoutDuration = 0.20f;
+        private const float IssenBurstWhiteoutPeak = 0.72f;
         private static readonly int InkIssenWhiteoutId = Shader.PropertyToID("_InkIssenWhiteout");
 
         [Header("References")]
@@ -46,6 +49,8 @@ namespace InkBlade.Combat
         private Quaternion _spawnRot;
         private int _lastProcessedEnemyHitId = -1;
         private float _playerAutoResetTimer;
+        private float _issenWhiteoutDuration = IssenDashWhiteoutDuration;
+        private float _issenWhiteoutPeak = IssenDashWhiteoutPeak;
 
         public CombatVitalStats PlayerVitals => _playerVitals;
         public RoninEnemy Ronin => roninEnemy;
@@ -226,9 +231,13 @@ namespace InkBlade.Combat
                 IssenFlashRemaining = Mathf.Max(0f, IssenFlashRemaining - Time.unscaledDeltaTime);
             }
 
-            var whiteout = IssenFlashRemaining > 0f
-                ? Mathf.Clamp01(IssenFlashRemaining / IssenWhiteoutDuration) * IssenWhiteoutPeak
-                : 0f;
+            float whiteout = 0f;
+            if (IssenFlashRemaining > 0f)
+            {
+                var norm = Mathf.Clamp01(IssenFlashRemaining / Mathf.Max(0.01f, _issenWhiteoutDuration));
+                // Hold near peak briefly at strike start, then ease out smoothly.
+                whiteout = Mathf.SmoothStep(0f, 1f, Mathf.Min(1f, norm * 1.4f)) * _issenWhiteoutPeak;
+            }
             Shader.SetGlobalFloat(InkIssenWhiteoutId, whiteout);
 
             if (Keyboard.current != null)
@@ -323,6 +332,10 @@ namespace InkBlade.Combat
                 if (_fsm.IsBusy)
                 {
                     var speed = _fsm.GetCurrentForwardSpeed();
+                    if (_fsm.CurrentMove != MoveId.Deathblow_Issen && speed > 0f)
+                    {
+                        speed = ClampSpeedToMinSeparation(speed);
+                    }
                     var velocity = _lockedAttackDirection * speed;
                     motor.SetCombatMotionOverride(true, velocity, _lockedAttackDirection);
 
@@ -507,7 +520,6 @@ namespace InkBlade.Combat
             else if (move == MoveId.Deathblow_Issen && roninEnemy != null)
             {
                 roninEnemy.BeginDeathblowFreeze();
-                IssenFlashRemaining = IssenWhiteoutDuration;
                 audioSynth?.PlayIaiChua(true);
                 cameraRig?.TriggerShake(0.14f, 0.18f);
                 LastCombatEvent = "ISSEN!";
@@ -527,12 +539,54 @@ namespace InkBlade.Combat
 
         private void HandleActiveWindowStarted(MoveId move, bool isFullCharged)
         {
+            if (move == MoveId.Deathblow_Issen)
+            {
+                TriggerIssenWhiteout(IssenDashWhiteoutDuration, IssenDashWhiteoutPeak);
+                return;
+            }
+
             if (move == MoveId.Light_1 || move == MoveId.Light_2 || move == MoveId.Light_3 || move == MoveId.Golden_Counter)
             {
                 audioSynth?.PlayLightSwing();
                 var shake = move == MoveId.Golden_Counter ? 0.08f : (move == MoveId.Light_3 ? 0.06f : 0.035f);
                 cameraRig?.TriggerShake(shake, 0.08f);
             }
+        }
+
+        private void TriggerIssenWhiteout(float duration, float peak)
+        {
+            _issenWhiteoutDuration = Mathf.Max(0.01f, duration);
+            _issenWhiteoutPeak = peak;
+            IssenFlashRemaining = _issenWhiteoutDuration;
+        }
+
+        private float ClampSpeedToMinSeparation(float speed)
+        {
+            Transform target = null;
+            if (roninEnemy != null && !roninEnemy.IsDead && !roninEnemy.IsFrozenForDeathblow)
+            {
+                target = roninEnemy.transform;
+            }
+            else if (lockOnController != null && lockOnController.IsLocked && lockOnController.CurrentTarget != null)
+            {
+                target = lockOnController.CurrentTarget.transform;
+            }
+
+            if (target == null)
+            {
+                return speed;
+            }
+
+            var toTarget = target.position - transform.position;
+            toTarget.y = 0f;
+            var dist = toTarget.magnitude;
+            if (dist <= 1e-4f || Vector3.Dot(_lockedAttackDirection, toTarget / dist) <= 0.2f)
+            {
+                return speed;
+            }
+
+            var maxAllowed = Mathf.Max(0f, (dist - MinCombatSeparation) / InkBlade.Core.GameBootstrapMarker.CombatFixedDeltaTime);
+            return Mathf.Min(speed, maxAllowed);
         }
 
         private void HandleDashCancelRequested()
@@ -560,6 +614,7 @@ namespace InkBlade.Combat
         private void HandleIssenDelayedBurst()
         {
             roninEnemy?.TriggerDeathblowBurst();
+            TriggerIssenWhiteout(IssenBurstWhiteoutDuration, IssenBurstWhiteoutPeak);
             audioSynth?.PlayIssenBurst();
             cameraRig?.TriggerShake(0.18f, 0.24f);
             LastCombatEvent = "DEATHBLOW!";

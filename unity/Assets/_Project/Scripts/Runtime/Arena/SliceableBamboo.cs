@@ -7,7 +7,8 @@ namespace InkBlade.Arena
     {
         public const float DefaultMinCutY = 0.75f;
         public const float DefaultMaxCutY = 1.75f;
-        private const float SleepAfterSeconds = 8f;
+        private const float SinkStartSeconds = 3.5f;
+        private const float SinkDurationSeconds = 1.2f;
 
         public static readonly List<SliceableBamboo> AllBamboos = new List<SliceableBamboo>();
 
@@ -38,7 +39,10 @@ namespace InkBlade.Arena
         private GameObject _lowerStump;
         private GameObject _upperDynamic;
         private Rigidbody _upperBody;
-        private float _sleepTimer;
+        private Collider _upperCollider;
+        private float _elapsedSinceSlice;
+        private float _sinkStartY;
+        private bool _sinking;
 
         public bool IsSliced { get; private set; }
         public float TotalHeight => totalHeight;
@@ -102,15 +106,29 @@ namespace InkBlade.Arena
 
         private void Update()
         {
-            if (!IsSliced || _upperBody == null || _upperBody.IsSleeping())
+            if (!IsSliced || _upperDynamic == null || !_upperDynamic.activeSelf)
             {
                 return;
             }
 
-            _sleepTimer += Time.deltaTime;
-            if (_sleepTimer >= SleepAfterSeconds)
+            _elapsedSinceSlice += Time.deltaTime;
+            if (!_sinking && _elapsedSinceSlice >= SinkStartSeconds)
             {
-                _upperBody.Sleep();
+                _sinking = true;
+                _sinkStartY = _upperDynamic.transform.position.y;
+                if (_upperBody != null) _upperBody.isKinematic = true;
+                if (_upperCollider != null) _upperCollider.enabled = false;
+            }
+
+            if (_sinking)
+            {
+                var t = Mathf.Clamp01((_elapsedSinceSlice - SinkStartSeconds) / SinkDurationSeconds);
+                var p = _upperDynamic.transform.position;
+                _upperDynamic.transform.position = new Vector3(p.x, Mathf.Lerp(_sinkStartY, _sinkStartY - 1.25f, t * t), p.z);
+                if (t >= 1f)
+                {
+                    _upperDynamic.SetActive(false);
+                }
             }
         }
 
@@ -122,7 +140,8 @@ namespace InkBlade.Arena
             }
 
             IsSliced = true;
-            _sleepTimer = 0f;
+            _elapsedSinceSlice = 0f;
+            _sinking = false;
 
             var localHitY = hitWorldPoint.y - transform.position.y;
             ComputeSplitHeights(totalHeight, localHitY, DefaultMinCutY, DefaultMaxCutY, out var lowerH, out var upperH);
@@ -146,6 +165,7 @@ namespace InkBlade.Arena
             upperCol.radius = diameter * 0.5f;
             upperCol.height = upperH;
             upperCol.center = Vector3.zero;
+            _upperCollider = upperCol;
 
             _upperBody = _upperDynamic.AddComponent<Rigidbody>();
             _upperBody.mass = 2.4f;
@@ -183,12 +203,14 @@ namespace InkBlade.Arena
                 Destroy(_upperDynamic);
                 _upperDynamic = null;
                 _upperBody = null;
+                _upperCollider = null;
             }
 
             if (intactVisual != null) intactVisual.SetActive(true);
             if (intactCollider != null) intactCollider.enabled = true;
             IsSliced = false;
-            _sleepTimer = 0f;
+            _elapsedSinceSlice = 0f;
+            _sinking = false;
         }
 
         private GameObject CreateSegment(string name, Transform parent, float height, float baseLocalY, bool capOnTop)

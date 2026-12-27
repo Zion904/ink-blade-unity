@@ -113,8 +113,12 @@ namespace InkBlade.Enemy
 
             _fsm.Tick(distance, _vitals.IsPostureBroken, _vitals.IsDead);
 
-            // Disable collisions while frozen/dead so player 6.0m Deathblow_Issen slices straight through.
+            // Disable CharacterController while frozen/dead so player 6.0m Deathblow_Issen slices straight through without capsule blocking.
             var solid = _fsm.State != RoninState.DefeatedFrozen && _fsm.State != RoninState.DefeatedDead;
+            if (_controller != null && _controller.enabled != solid)
+            {
+                _controller.enabled = solid;
+            }
             if (_controller != null && _controller.detectCollisions != solid)
             {
                 _controller.detectCollisions = solid;

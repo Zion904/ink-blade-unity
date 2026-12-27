@@ -139,10 +139,10 @@ Shader "InkBlade/InkWashPostProcess"
                     half chroma = (maxC - minC) * step(color.b, color.r);
                     half keepAccent = smoothstep(0.18h, 0.42h, chroma);
 
-                    half bw = smoothstep(0.22h, 0.58h, luma);
-                    half3 silhouette = lerp(_OutlineColor.rgb * 0.72h, _PaperTint.rgb * 1.04h, bw);
-                    silhouette = lerp(silhouette, _OutlineColor.rgb * 0.55h, saturate(edge * 1.25));
-                    half3 targetCol = lerp(silhouette, color * 1.15h, keepAccent);
+                    half bw = smoothstep(0.18h, 0.50h, luma);
+                    half3 silhouette = lerp(_OutlineColor.rgb * 0.58h, _PaperTint.rgb * 1.06h, bw);
+                    silhouette = lerp(silhouette, _OutlineColor.rgb * 0.42h, saturate(edge * 1.45));
+                    half3 targetCol = lerp(silhouette, color * 1.25h, keepAccent);
                     color = lerp(color, targetCol, issen);
                 }
 
