@@ -476,6 +476,119 @@ namespace InkBlade.Editor
             {
                 Debug.Log("[BuildValidator] PASS: Stage 3 full combat contracts verified (10 MoveDataSO, RoninEnemy+Animator+LockOn+Chest_Talisman, InkCombatHud).");
             }
+
+            CheckStage4Contracts(failures);
+        }
+
+        private static void CheckStage4Contracts(List<string> failures)
+        {
+            var before = failures.Count;
+
+            foreach (var fbxPath in Stage4AssetImporter.AllFbxPaths)
+            {
+                var go = AssetDatabase.LoadAssetAtPath<GameObject>(fbxPath);
+                var mf = go != null ? go.GetComponentInChildren<MeshFilter>(true) : null;
+                if (mf == null || mf.sharedMesh == null)
+                {
+                    failures.Add($"Stage 4 contract failed: FBX '{fbxPath}' missing or has no Mesh.");
+                }
+            }
+
+            var swappedNames = new[] { "Player_Samurai", "Enemy_BambooRonin", "ToriiGate_North", "StoneLantern_1", "SliceableBamboo_01" };
+            foreach (var objName in swappedNames)
+            {
+                var go = GameObject.Find(objName);
+                if (go == null)
+                {
+                    failures.Add($"Stage 4 contract failed: '{objName}' not found in scene.");
+                    continue;
+                }
+
+                var hasImportedMesh = go.GetComponentsInChildren<MeshFilter>(true)
+                    .Any(mf => mf.sharedMesh != null && AssetDatabase.GetAssetPath(mf.sharedMesh).StartsWith("Assets/_Project/Art/", StringComparison.Ordinal));
+                if (!hasImportedMesh)
+                {
+                    failures.Add($"Stage 4 contract failed: '{objName}' does not use an imported mesh from Assets/_Project/Art/.");
+                }
+            }
+
+            CheckCharacterVisualBounds("Player_Samurai", failures, out var playerBoundsStr);
+            CheckCharacterVisualBounds("Enemy_BambooRonin", failures, out var roninBoundsStr);
+
+            // Verify weapon forward orientation & bamboo unit segment height.
+            var katana = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Art/Weapons/Weapon_Katana.fbx")?.GetComponentInChildren<MeshFilter>(true)?.sharedMesh;
+            var sheath = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Art/Weapons/Weapon_Sheath.fbx")?.GetComponentInChildren<MeshFilter>(true)?.sharedMesh;
+            var bamboo = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Art/Environment/Env_BambooStalk.fbx")?.GetComponentInChildren<MeshFilter>(true)?.sharedMesh;
+
+            if (katana == null || katana.bounds.max.z < 0.75f)
+                failures.Add($"Stage 4 contract failed: Weapon_Katana expected +Z blade (max.z >= 0.75), got {(katana != null ? katana.bounds.ToString() : "null")}.");
+            if (sheath == null || sheath.bounds.min.z > -0.75f)
+                failures.Add($"Stage 4 contract failed: Weapon_Sheath expected -Z body (min.z <= -0.75), got {(sheath != null ? sheath.bounds.ToString() : "null")}.");
+            if (bamboo == null || bamboo.bounds.size.y < 0.95f || bamboo.bounds.size.y > 1.05f)
+                failures.Add($"Stage 4 contract failed: Env_BambooStalk expected unit height ~1.0m, got {(bamboo != null ? bamboo.bounds.ToString() : "null")}.");
+
+            var toriiBounds = ComputeCombinedBounds(GameObject.Find("ToriiGate_North"));
+
+            // Ensure every active MeshRenderer uses URP shaders (no Standard pink/missing shaders).
+            var nonUrpCount = 0;
+            var renderers = UnityEngine.Object.FindObjectsOfType<MeshRenderer>(false);
+            foreach (var r in renderers)
+            {
+                if (!r.enabled) continue;
+                var mats = r.sharedMaterials;
+                if (mats == null || mats.Length == 0)
+                {
+                    failures.Add($"Stage 4 contract failed: MeshRenderer '{r.name}' has no materials.");
+                    nonUrpCount++;
+                    continue;
+                }
+
+                foreach (var m in mats)
+                {
+                    if (m == null || m.shader == null || !m.shader.name.StartsWith("Universal Render Pipeline/", StringComparison.Ordinal))
+                    {
+                        failures.Add($"Stage 4 contract failed: '{r.name}' uses non-URP material/shader '{(m != null ? m.name : "null")}' ({(m != null && m.shader != null ? m.shader.name : "null")}).");
+                        nonUrpCount++;
+                    }
+                }
+            }
+
+            if (failures.Count == before)
+            {
+                Debug.Log($"[BuildValidator] PASS: Stage 4 stylized assets verified (9 FBX, all URP [{renderers.Length} renderers], Player={playerBoundsStr}, Ronin={roninBoundsStr}, Katana.maxZ={katana.bounds.max.z:F2}, Sheath.minZ={sheath.bounds.min.z:F2}, Torii.H={toriiBounds.size.y:F2}, Bamboo.H={bamboo.bounds.size.y:F2}).");
+            }
+        }
+
+        private static void CheckCharacterVisualBounds(string rootName, List<string> failures, out string summary)
+        {
+            summary = "missing";
+            var root = GameObject.Find(rootName);
+            var visual = root != null ? root.transform.Find("Visual") : null;
+            if (visual == null)
+            {
+                failures.Add($"Stage 4 contract failed: '{rootName}/Visual' not found.");
+                return;
+            }
+
+            var b = ComputeCombinedBounds(visual.gameObject);
+            summary = $"h={b.size.y:F2},minY={b.min.y:F2}";
+            if (b.size.y < 1.55f || b.size.y > 2.05f || Mathf.Abs(b.min.y) > 0.15f)
+            {
+                failures.Add($"Stage 4 contract failed: '{rootName}/Visual' bounds invalid ({b}, {summary}).");
+            }
+        }
+
+        private static Bounds ComputeCombinedBounds(GameObject root)
+        {
+            if (root == null) return new Bounds(Vector3.zero, Vector3.zero);
+            var renderers = root.GetComponentsInChildren<MeshRenderer>(true);
+            if (renderers.Length == 0) return new Bounds(Vector3.zero, Vector3.zero);
+            var bounds = renderers[0].bounds;
+            for (var i = 1; i < renderers.Length; i++)
+            {
+                bounds.Encapsulate(renderers[i].bounds);
+            }
+            return bounds;
         }
 
         private static int CountMissingScriptsRecursive(GameObject go)

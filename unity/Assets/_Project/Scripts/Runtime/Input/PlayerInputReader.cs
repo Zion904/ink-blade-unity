@@ -18,6 +18,9 @@ namespace InkBlade.Input
         private InputAction _lockOnAction;
         private InputAction _unlockCursorAction;
         private bool _suppressNextAttackRelease;
+        private bool _useSyntheticInput;
+        private Vector2 _syntheticMove;
+        private Vector2 _syntheticMouseDelta;
 
         public Vector2 MoveInput { get; private set; }
         public Vector2 MouseLookDelta { get; private set; }
@@ -42,7 +45,7 @@ namespace InkBlade.Input
 
         private void Start()
         {
-            if (!Application.isBatchMode)
+            if (!Application.isBatchMode && !_useSyntheticInput)
             {
                 SetCursorLock(true);
             }
@@ -74,10 +77,54 @@ namespace InkBlade.Input
 
         private void Update()
         {
+            if (_useSyntheticInput)
+            {
+                MoveInput = Vector2.ClampMagnitude(_syntheticMove, 1f);
+                GamepadLookInput = Vector2.zero;
+                MouseLookDelta = _syntheticMouseDelta;
+                return;
+            }
+
             MoveInput = Vector2.ClampMagnitude(_moveAction.ReadValue<Vector2>(), 1f);
             GamepadLookInput = _lookGamepadAction.ReadValue<Vector2>();
             MouseLookDelta = IsCursorLocked ? _lookMouseAction.ReadValue<Vector2>() : Vector2.zero;
         }
+
+        public void SetSyntheticInputEnabled(bool enabled)
+        {
+            _useSyntheticInput = enabled;
+            _syntheticMove = Vector2.zero;
+            _syntheticMouseDelta = Vector2.zero;
+            MoveInput = Vector2.zero;
+            MouseLookDelta = Vector2.zero;
+            GamepadLookInput = Vector2.zero;
+            IsDeflectHeld = false;
+            if (enabled)
+            {
+                SetCursorLock(false);
+            }
+        }
+
+        public void SetSyntheticMove(Vector2 move) => _syntheticMove = Vector2.ClampMagnitude(move, 1f);
+        public void SetSyntheticMouseDelta(Vector2 delta) => _syntheticMouseDelta = delta;
+
+        public void RaiseSyntheticAttack(bool pressed)
+        {
+            if (pressed) OnAttackPressed?.Invoke();
+            else OnAttackReleased?.Invoke();
+        }
+
+        public void RaiseSyntheticDeflect(bool pressed)
+        {
+            IsDeflectHeld = pressed;
+            if (pressed) OnDeflectPressed?.Invoke();
+            else OnDeflectReleased?.Invoke();
+        }
+
+        public void RaiseSyntheticDash() => OnDashPressed?.Invoke();
+        public void RaiseSyntheticJump() => OnJumpPressed?.Invoke();
+        public void RaiseSyntheticTalisman() => OnTalismanPressed?.Invoke();
+        public void RaiseSyntheticLockOn() => OnLockOnPressed?.Invoke();
 
         private void BuildActionMap()
         {

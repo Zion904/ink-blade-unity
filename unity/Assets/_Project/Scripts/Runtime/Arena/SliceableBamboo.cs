@@ -33,6 +33,7 @@ namespace InkBlade.Arena
         [SerializeField] private Collider intactCollider;
         [SerializeField] private Material bambooMaterial;
         [SerializeField] private Material bambooCoreMaterial;
+        [SerializeField] private Mesh bambooSegmentMesh;
 
         private GameObject _lowerStump;
         private GameObject _upperDynamic;
@@ -43,7 +44,14 @@ namespace InkBlade.Arena
         public float TotalHeight => totalHeight;
         public float Diameter => diameter;
 
-        public void Configure(float height, float diam, GameObject intact, Collider col, Material outerMat, Material coreMat)
+        public void Configure(
+            float height,
+            float diam,
+            GameObject intact,
+            Collider col,
+            Material outerMat,
+            Material coreMat,
+            Mesh segmentMesh = null)
         {
             totalHeight = height;
             diameter = diam;
@@ -51,6 +59,7 @@ namespace InkBlade.Arena
             intactCollider = col;
             bambooMaterial = outerMat;
             bambooCoreMaterial = coreMat;
+            bambooSegmentMesh = segmentMesh;
         }
 
         public static void ComputeSplitHeights(
@@ -130,17 +139,7 @@ namespace InkBlade.Arena
             _upperDynamic.transform.localPosition = new Vector3(0f, lowerH + upperH * 0.5f, 0f);
             _upperDynamic.transform.localRotation = Quaternion.identity;
 
-            var upperMesh = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            upperMesh.name = "Mesh";
-            upperMesh.transform.SetParent(_upperDynamic.transform, false);
-            upperMesh.transform.localScale = new Vector3(diameter, upperH * 0.5f, diameter);
-            var meshCol = upperMesh.GetComponent<Collider>();
-            if (meshCol != null) Destroy(meshCol);
-            if (bambooMaterial != null)
-            {
-                upperMesh.GetComponent<MeshRenderer>().sharedMaterial = bambooMaterial;
-            }
-
+            CreateBambooBodyMesh(_upperDynamic.transform, upperH);
             CreateCoreCap(_upperDynamic.transform, -upperH * 0.5f - 0.002f);
 
             var upperCol = _upperDynamic.AddComponent<CapsuleCollider>();
@@ -198,20 +197,41 @@ namespace InkBlade.Arena
             go.transform.SetParent(parent, false);
             go.transform.localPosition = new Vector3(0f, baseLocalY + height * 0.5f, 0f);
 
-            var mesh = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            mesh.name = "Mesh";
-            mesh.transform.SetParent(go.transform, false);
-            mesh.transform.localScale = new Vector3(diameter, height * 0.5f, diameter);
-            var meshCol = mesh.GetComponent<Collider>();
-            if (meshCol != null) Destroy(meshCol);
-            if (bambooMaterial != null)
-            {
-                mesh.GetComponent<MeshRenderer>().sharedMaterial = bambooMaterial;
-            }
-
+            CreateBambooBodyMesh(go.transform, height);
             var capY = capOnTop ? height * 0.5f + 0.002f : -height * 0.5f - 0.002f;
             CreateCoreCap(go.transform, capY);
             return go;
+        }
+
+        private void CreateBambooBodyMesh(Transform parent, float height)
+        {
+            if (bambooSegmentMesh != null)
+            {
+                var meshGo = new GameObject("Mesh");
+                meshGo.transform.SetParent(parent, false);
+                var diamScale = diameter / 0.11f;
+                // Env_BambooStalk.fbx has origin at bottom (Y=0) and height 1.0m.
+                meshGo.transform.localPosition = new Vector3(0f, -height * 0.5f, 0f);
+                meshGo.transform.localScale = new Vector3(diamScale, height, diamScale);
+                meshGo.AddComponent<MeshFilter>().sharedMesh = bambooSegmentMesh;
+                var renderer = meshGo.AddComponent<MeshRenderer>();
+                if (bambooMaterial != null)
+                {
+                    renderer.sharedMaterial = bambooMaterial;
+                }
+                return;
+            }
+
+            var cyl = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            cyl.name = "Mesh";
+            cyl.transform.SetParent(parent, false);
+            cyl.transform.localScale = new Vector3(diameter, height * 0.5f, diameter);
+            var col = cyl.GetComponent<Collider>();
+            if (col != null) Destroy(col);
+            if (bambooMaterial != null)
+            {
+                cyl.GetComponent<MeshRenderer>().sharedMaterial = bambooMaterial;
+            }
         }
 
         private void CreateCoreCap(Transform parent, float localY)

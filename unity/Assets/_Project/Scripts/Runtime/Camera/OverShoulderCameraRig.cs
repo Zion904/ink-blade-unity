@@ -36,6 +36,16 @@ namespace InkBlade.Camera
         private float _shakeDuration;
         private float _shakeRemaining;
 
+        public void SnapFreeLookAngles(float yaw, float pitch)
+        {
+            _yaw = yaw;
+            _pitch = Mathf.Clamp(pitch, minPitch, maxPitch);
+            if (cameraPivot != null)
+            {
+                cameraPivot.rotation = Quaternion.Euler(_pitch, _yaw, 0f);
+            }
+        }
+
         public void TriggerShake(float amplitude, float duration)
         {
             if (duration <= 0f || amplitude <= 0f)
